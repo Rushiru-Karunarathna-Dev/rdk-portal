@@ -47,7 +47,9 @@ function ReportsContent() {
     process.env.NEXT_PUBLIC_GSHEETS_WEBHOOK_URL ?? ""
   );
   const [sheetUrl, setSheetUrl] = useState<string>(COMPANY_INFO.googleSheetUrl);
-  const [apkUrl, setApkUrl] = useState<string>(process.env.NEXT_PUBLIC_ANDROID_APK_URL ?? "");
+  const [apkUrl, setApkUrl] = useState<string>(
+    process.env.NEXT_PUBLIC_ANDROID_APK_URL || COMPANY_INFO.androidApkUrl
+  );
   const [sheetMode, setSheetMode] = useState<"view" | "edit">("view");
   const [showEmbed, setShowEmbed] = useState(true);
   const [tallEmbed, setTallEmbed] = useState(false);

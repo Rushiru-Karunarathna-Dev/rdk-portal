@@ -70,7 +70,9 @@ export function PortalShell({
   const pathname = usePathname();
   const router = useRouter();
   const [mobileOpen, setMobileOpen] = useState(false);
-  const [apkUrl, setApkUrl] = useState(process.env.NEXT_PUBLIC_ANDROID_APK_URL ?? "");
+  const [apkUrl, setApkUrl] = useState(
+    process.env.NEXT_PUBLIC_ANDROID_APK_URL || COMPANY_INFO.androidApkUrl
+  );
 
   useEffect(() => {
     if (!user) return;
