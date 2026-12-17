@@ -25,6 +25,7 @@ import { COMPANY_INFO } from "@/lib/rbac";
 
 const LOCAL_WEBHOOK_KEY = "rdk_portal_gsheets_webhook";
 const LOCAL_SHEET_URL_KEY = "rdk_portal_gsheets_sheet_url";
+const LOCAL_APK_URL_KEY = "rdk_portal_android_apk_url";
 
 function getGoogleSheetEmbedUrl(rawUrl: string, mode: "view" | "edit"): string | null {
   const match = rawUrl.trim().match(/^https:\/\/docs\.google\.com\/spreadsheets\/d\/([a-zA-Z0-9_-]+)/);
@@ -46,6 +47,7 @@ function ReportsContent() {
     process.env.NEXT_PUBLIC_GSHEETS_WEBHOOK_URL ?? ""
   );
   const [sheetUrl, setSheetUrl] = useState<string>(COMPANY_INFO.googleSheetUrl);
+  const [apkUrl, setApkUrl] = useState<string>(process.env.NEXT_PUBLIC_ANDROID_APK_URL ?? "");
   const [sheetMode, setSheetMode] = useState<"view" | "edit">("view");
   const [showEmbed, setShowEmbed] = useState(true);
   const [tallEmbed, setTallEmbed] = useState(false);
@@ -62,8 +64,11 @@ function ReportsContent() {
           typeof window !== "undefined" ? window.localStorage.getItem(LOCAL_WEBHOOK_KEY) : null;
         const storedSheet =
           typeof window !== "undefined" ? window.localStorage.getItem(LOCAL_SHEET_URL_KEY) : null;
+        const storedApk =
+          typeof window !== "undefined" ? window.localStorage.getItem(LOCAL_APK_URL_KEY) : null;
         if (!cancelled && storedWebhook) setWebhookUrl(storedWebhook);
         if (!cancelled && storedSheet) setSheetUrl(storedSheet);
+        if (!cancelled && storedApk) setApkUrl(storedApk);
         return;
       }
       try {
@@ -72,10 +77,12 @@ function ReportsContent() {
           const d = snap.data() as {
             gsheetsWebhookUrl?: string;
             gsheetsSheetUrl?: string;
+            androidApkUrl?: string;
             lastSyncedAt?: string;
           };
           if (d.gsheetsWebhookUrl) setWebhookUrl(d.gsheetsWebhookUrl);
           if (d.gsheetsSheetUrl) setSheetUrl(d.gsheetsSheetUrl);
+          if (d.androidApkUrl) setApkUrl(d.androidApkUrl);
           if (d.lastSyncedAt) setLastSyncedAt(d.lastSyncedAt);
         }
       } catch {
@@ -296,13 +303,15 @@ function ReportsContent() {
   const handleSaveWebhook = async () => {
     const cleanWebhook = webhookUrl.trim();
     const cleanSheet = sheetUrl.trim() || COMPANY_INFO.googleSheetUrl;
+    const cleanApk = apkUrl.trim();
     if (isDemo || !db) {
       window.localStorage.setItem(LOCAL_WEBHOOK_KEY, cleanWebhook);
       window.localStorage.setItem(LOCAL_SHEET_URL_KEY, cleanSheet);
+      window.localStorage.setItem(LOCAL_APK_URL_KEY, cleanApk);
     } else {
       await setDoc(
         doc(db, "settings", "integrations"),
-        { gsheetsWebhookUrl: cleanWebhook, gsheetsSheetUrl: cleanSheet },
+        { gsheetsWebhookUrl: cleanWebhook, gsheetsSheetUrl: cleanSheet, androidApkUrl: cleanApk },
         { merge: true }
       );
     }
@@ -537,17 +546,29 @@ function ReportsContent() {
                 className="w-full rounded-xl border border-slate-700 bg-[#060d1a] px-3 py-2 font-mono text-xs text-white placeholder-slate-500 focus:border-emerald-500 focus:outline-none"
               />
             </div>
+            <div>
+              <label className="mb-1 block text-[11px] font-medium text-slate-400">
+                Google Sheet Link (for &ldquo;Open Google Sheet&rdquo; button)
+              </label>
+              <input
+                type="url"
+                value={sheetUrl}
+                onChange={(e) => setSheetUrl(e.target.value)}
+                placeholder="https://docs.google.com/spreadsheets/d/..."
+                className="w-full rounded-xl border border-slate-700 bg-[#060d1a] px-3 py-2 font-mono text-xs text-white placeholder-slate-500 focus:border-emerald-500 focus:outline-none"
+              />
+            </div>
             <div className="flex flex-wrap items-end gap-2">
               <div className="min-w-[260px] flex-1">
                 <label className="mb-1 block text-[11px] font-medium text-slate-400">
-                  Google Sheet Link (for &ldquo;Open Google Sheet&rdquo; button)
+                  Android App APK Link (for &ldquo;Download Android App&rdquo; button)
                 </label>
                 <input
                   type="url"
-                  value={sheetUrl}
-                  onChange={(e) => setSheetUrl(e.target.value)}
-                  placeholder="https://docs.google.com/spreadsheets/d/..."
-                  className="w-full rounded-xl border border-slate-700 bg-[#060d1a] px-3 py-2 font-mono text-xs text-white placeholder-slate-500 focus:border-emerald-500 focus:outline-none"
+                  value={apkUrl}
+                  onChange={(e) => setApkUrl(e.target.value)}
+                  placeholder="https://drive.google.com/file/d/... or GitHub Release .apk URL"
+                  className="w-full rounded-xl border border-slate-700 bg-[#060d1a] px-3 py-2 font-mono text-xs text-white placeholder-slate-500 focus:border-cyan-500 focus:outline-none"
                 />
               </div>
               <button

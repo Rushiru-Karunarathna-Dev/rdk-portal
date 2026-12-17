@@ -7,6 +7,7 @@ import { usePathname, useRouter } from "next/navigation";
 import {
   BarChart3,
   Building2,
+  Download,
   ExternalLink,
   FileSpreadsheet,
   FileText,
@@ -20,11 +21,14 @@ import {
   Receipt,
   RotateCcw,
   ShieldCheck,
+  Smartphone,
   Users,
   X,
 } from "lucide-react";
+import { doc, getDoc } from "firebase/firestore";
 import { useAuth } from "@/context/AuthContext";
 import { useData } from "@/context/DataContext";
+import { db } from "@/lib/firebase";
 import {
   COMPANY_INFO,
   hasPermission,
@@ -66,6 +70,35 @@ export function PortalShell({
   const pathname = usePathname();
   const router = useRouter();
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [apkUrl, setApkUrl] = useState(process.env.NEXT_PUBLIC_ANDROID_APK_URL ?? "");
+
+  useEffect(() => {
+    if (!user) return;
+    let cancelled = false;
+    const loadApk = async () => {
+      if (isDemo || !db) {
+        const stored =
+          typeof window !== "undefined"
+            ? window.localStorage.getItem("rdk_portal_android_apk_url")
+            : null;
+        if (!cancelled && stored) setApkUrl(stored);
+        return;
+      }
+      try {
+        const snap = await getDoc(doc(db, "settings", "integrations"));
+        if (!cancelled && snap.exists()) {
+          const d = snap.data() as { androidApkUrl?: string };
+          if (d.androidApkUrl) setApkUrl(d.androidApkUrl);
+        }
+      } catch {
+        // Ignore if not configured
+      }
+    };
+    loadApk();
+    return () => {
+      cancelled = true;
+    };
+  }, [isDemo, user]);
 
   useEffect(() => {
     if (!loading && !user) {
@@ -146,7 +179,7 @@ export function PortalShell({
         })}
       </nav>
 
-      <div className="px-3 pb-2">
+      <div className="space-y-1.5 px-3 pb-2">
         <a
           href={COMPANY_INFO.googleSheetUrl}
           target="_blank"
@@ -157,6 +190,34 @@ export function PortalShell({
           <span className="flex-1">Open Google Sheet</span>
           <ExternalLink className="h-3 w-3 opacity-70" />
         </a>
+        {apkUrl.trim() && /^(https?:\/\/|\/)/i.test(apkUrl.trim()) ? (
+          <a
+            href={apkUrl.trim()}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="flex items-center gap-2.5 rounded-xl border border-cyan-500/25 bg-cyan-500/10 px-3.5 py-2 text-xs font-medium text-cyan-200 transition hover:border-cyan-400/50 hover:bg-cyan-500/20"
+          >
+            <Smartphone className="h-4 w-4 shrink-0 text-cyan-400" />
+            <span className="flex-1">Download Android App</span>
+            <Download className="h-3 w-3 opacity-80" />
+          </a>
+        ) : (
+          <button
+            type="button"
+            onClick={() =>
+              window.alert(
+                user.role === "ceo"
+                  ? "Upload your APK to Google Drive or GitHub Releases, then paste the download link in Reports → Android App APK Link."
+                  : "The Android APK download link has not been added yet. Please ask the CEO."
+              )
+            }
+            className="flex w-full items-center gap-2.5 rounded-xl border border-slate-700/80 bg-slate-800/40 px-3.5 py-2 text-left text-xs font-medium text-slate-300 transition hover:border-cyan-500/30 hover:text-cyan-200"
+          >
+            <Smartphone className="h-4 w-4 shrink-0 text-slate-400" />
+            <span className="flex-1">Download Android App</span>
+            <Download className="h-3 w-3 opacity-60" />
+          </button>
+        )}
       </div>
 
       <div className="border-t border-slate-800/80 p-4">

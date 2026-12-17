@@ -10,6 +10,7 @@ import {
   LogOut,
   RefreshCw,
   ShieldCheck,
+  Smartphone,
   UserPlus,
   XCircle,
 } from "lucide-react";
@@ -290,6 +291,20 @@ export default function LoginPage() {
                   Simulate Google Sign-In
                 </button>
               </form>
+            </div>
+          )}
+
+          {process.env.NEXT_PUBLIC_ANDROID_APK_URL && (
+            <div className="mt-5">
+              <a
+                href={process.env.NEXT_PUBLIC_ANDROID_APK_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex w-full items-center justify-center gap-2 rounded-xl border border-cyan-500/25 bg-cyan-500/10 py-2.5 text-xs font-semibold text-cyan-200 transition hover:border-cyan-400/50 hover:bg-cyan-500/20"
+              >
+                <Smartphone className="h-4 w-4 text-cyan-400" />
+                Download Android App (.apk)
+              </a>
             </div>
           )}
 
