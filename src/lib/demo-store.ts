@@ -7,6 +7,7 @@ import type {
   Investment,
   Invoice,
   Project,
+  SharedDocument,
   UserProfile,
 } from "./types";
 
@@ -20,6 +21,7 @@ export interface PortalData {
   invoices: Invoice[];
   expenses: Expense[];
   investments: Investment[];
+  documents: SharedDocument[];
   auditLogs: AuditLog[];
 }
 
@@ -43,6 +45,7 @@ export function createInitialDemoData(): PortalData {
     invoices: [],
     expenses: [],
     investments: [],
+    documents: [],
     auditLogs: [],
   };
 }

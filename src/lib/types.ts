@@ -160,10 +160,43 @@ export interface Investment {
   createdAt: string;
 }
 
+export type DocumentType = "doc" | "sheet" | "other";
+export type DocumentCategory =
+  | "general"
+  | "finance"
+  | "project"
+  | "legal"
+  | "meeting"
+  | "marketing";
+
+export interface SharedDocument {
+  id: string;
+  title: string;
+  type: DocumentType;
+  url: string;
+  category: DocumentCategory;
+  projectId?: string;
+  projectName?: string;
+  notes?: string;
+  addedByUid: string;
+  addedByName: string;
+  addedByRole: UserRole | "pending";
+  createdAt: string;
+}
+
 export interface AuditLog {
   id: string;
   action: string;
-  entity: "inquiry" | "client" | "project" | "invoice" | "expense" | "investment" | "user" | "auth";
+  entity:
+    | "inquiry"
+    | "client"
+    | "project"
+    | "invoice"
+    | "expense"
+    | "investment"
+    | "document"
+    | "user"
+    | "auth";
   entityId: string;
   details: string;
   actorUid: string;

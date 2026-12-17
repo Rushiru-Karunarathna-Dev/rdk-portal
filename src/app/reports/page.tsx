@@ -39,7 +39,7 @@ function ReportsContent() {
   const { user, isDemo } = useAuth();
   const { invoices, expenses, investments, projects } = useData();
   const isCEO = user?.role === "ceo";
-  const canConfigureSheets = isCEO || user?.role === "accountant";
+  const canConfigureSheets = isCEO;
   const canSyncSheets = isCEO || user?.role === "accountant";
 
   const [webhookUrl, setWebhookUrl] = useState(
@@ -325,10 +325,12 @@ function ReportsContent() {
       } else {
         const now = new Date().toISOString();
         setLastSyncedAt(now);
-        if (!isDemo && db && canConfigureSheets) {
+        if (!isDemo && db && canSyncSheets) {
           await setDoc(
             doc(db, "settings", "integrations"),
-            { lastSyncedAt: now, gsheetsWebhookUrl: webhookUrl.trim() },
+            isCEO
+              ? { lastSyncedAt: now, gsheetsWebhookUrl: webhookUrl.trim() }
+              : { lastSyncedAt: now },
             { merge: true }
           );
         }
@@ -443,24 +445,15 @@ function ReportsContent() {
 
       {/* Google Sheets Sync card */}
       <section className="rounded-2xl border border-emerald-500/25 bg-[#0b162c] p-5">
-        <div className="flex flex-wrap items-start justify-between gap-4">
-          <div className="flex items-start gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div className="flex items-center gap-3">
             <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-500/15 text-emerald-400">
               <FileSpreadsheet className="h-5 w-5" />
             </div>
             <div>
               <h2 className="text-base font-semibold text-white">Google Sheets Sync</h2>
-              <p className="mt-0.5 text-xs text-slate-400">
-                Push <strong>Summary, Projects, Invoices, Expenses, Investments,</strong> and{" "}
-                <strong>Reimbursements</strong> straight to your Google Sheet in 1 click. Paste the
-                free script from{" "}
-                <code className="rounded bg-slate-800 px-1.5 py-0.5 text-[11px] text-cyan-300">
-                  GOOGLE_SHEETS_APPS_SCRIPT.gs
-                </code>{" "}
-                into your sheet&apos;s Apps Script and deploy as a Web App.
-              </p>
               {lastSyncedAt && (
-                <p className="mt-1 text-[11px] text-emerald-300">
+                <p className="mt-0.5 text-[11px] text-emerald-300">
                   Last synced: {formatDateTime(lastSyncedAt)}
                 </p>
               )}

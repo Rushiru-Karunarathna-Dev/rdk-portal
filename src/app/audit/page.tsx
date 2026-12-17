@@ -78,6 +78,7 @@ function AuditContent() {
           <option value="invoice">Invoice</option>
           <option value="expense">Expense</option>
           <option value="investment">Investment</option>
+          <option value="document">Document</option>
           <option value="user">User</option>
         </select>
       </div>

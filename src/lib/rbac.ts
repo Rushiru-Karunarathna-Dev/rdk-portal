@@ -44,6 +44,7 @@ export type Permission =
   | "approve_expenses"
   | "view_investments"
   | "manage_investments"
+  | "view_documents"
   | "view_reports"
   | "manage_team"
   | "view_audit";
@@ -63,6 +64,7 @@ const ROLE_PERMISSIONS: Record<UserRole, Permission[]> = {
     "approve_expenses",
     "view_investments",
     "manage_investments",
+    "view_documents",
     "view_reports",
     "manage_team",
     "view_audit",
@@ -79,6 +81,7 @@ const ROLE_PERMISSIONS: Record<UserRole, Permission[]> = {
     "submit_expenses",
     "approve_expenses",
     "view_investments",
+    "view_documents",
     "view_reports",
   ],
   accountant: [
@@ -91,6 +94,7 @@ const ROLE_PERMISSIONS: Record<UserRole, Permission[]> = {
     "submit_expenses",
     "view_investments",
     "manage_investments",
+    "view_documents",
     "view_reports",
   ],
 };

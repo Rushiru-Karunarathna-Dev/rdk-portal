@@ -128,10 +128,28 @@ service cloud.firestore {
       allow write: if isCEO() || isAccountant();
     }
 
-    // Settings (e.g., Google Sheets webhook URL): CEO & Accountant can manage; Directors can read
+    // Shared Google Docs & Sheets Library:
+    // - All active approved users can read & add links
+    // - CEO can update/delete any; creators can update/delete their own links
+    match /documents/{docId} {
+      allow read: if isActiveUser();
+      allow create: if isActiveUser()
+        && request.resource.data.addedByUid == request.auth.uid;
+      allow update, delete: if isCEO()
+        || (isActiveUser() && resource.data.addedByUid == request.auth.uid);
+    }
+
+    // Settings (e.g., Google Sheets webhook URL & main sheet URL):
+    // - All active users can read
+    // - Only CEO can edit URLs (Accountant may ONLY update 'lastSyncedAt' after clicking Sync)
     match /settings/{docId} {
       allow read: if isActiveUser();
-      allow write: if isCEO() || isAccountant();
+      allow create, delete: if isCEO();
+      allow update: if isCEO()
+        || (
+          isAccountant()
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['lastSyncedAt'])
+        );
     }
 
     // Audit Logs: Append-only for active users; only CEO can read; immutable (no update/delete)

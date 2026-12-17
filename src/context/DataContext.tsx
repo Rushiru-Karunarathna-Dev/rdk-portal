@@ -30,6 +30,7 @@ import type {
   Invoice,
   Milestone,
   Project,
+  SharedDocument,
   UserProfile,
   UserRole,
 } from "@/lib/types";
@@ -43,6 +44,7 @@ const EMPTY_DATA: PortalData = {
   invoices: [],
   expenses: [],
   investments: [],
+  documents: [],
   auditLogs: [],
 };
 
@@ -96,6 +98,11 @@ interface DataContextValue extends PortalData {
   // Investments / Capital
   addInvestment: (input: Omit<Investment, "id" | "createdAt" | "createdBy">) => Promise<void>;
   deleteInvestment: (id: string) => Promise<void>;
+  // Shared Docs & Sheets
+  addDocument: (
+    input: Omit<SharedDocument, "id" | "addedByUid" | "addedByName" | "addedByRole" | "createdAt">
+  ) => Promise<void>;
+  deleteDocument: (id: string) => Promise<void>;
   // Team (CEO only)
   upsertUserProfile: (profile: UserProfile) => Promise<void>;
   approveUser: (profile: UserProfile, role: UserRole, title?: string) => Promise<void>;
@@ -196,6 +203,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
     subscribeCol("invoices");
     subscribeCol("expenses");
     subscribeCol("investments");
+    subscribeCol("documents");
 
     if (hasPermission(user.role, "manage_inquiries")) {
       subscribeCol("inquiries");
@@ -522,6 +530,46 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
     await writeAudit("INVESTMENT_DELETED", "investment", id, "Deleted investment entry");
   };
 
+  // Shared Docs & Sheets
+  const addDocument: DataContextValue["addDocument"] = async (input) => {
+    if (!user) return;
+    const payload: Omit<SharedDocument, "id"> = {
+      ...input,
+      addedByUid: user.uid,
+      addedByName: user.name,
+      addedByRole: user.role,
+      createdAt: new Date().toISOString(),
+    };
+    let id = generateId("doc");
+    if (isDemo || !db) {
+      mutateDemo((prev) => ({
+        ...prev,
+        documents: [{ id, ...payload }, ...prev.documents],
+      }));
+    } else {
+      const refDoc = await addDoc(collection(db, "documents"), payload);
+      id = refDoc.id;
+    }
+    await writeAudit(
+      "DOCUMENT_ADDED",
+      "document",
+      id,
+      `Added ${input.type === "sheet" ? "Google Sheet" : input.type === "doc" ? "Google Doc" : "link"}: ${input.title}`
+    );
+  };
+
+  const deleteDocument = async (id: string) => {
+    if (isDemo || !db) {
+      mutateDemo((prev) => ({
+        ...prev,
+        documents: prev.documents.filter((d) => d.id !== id),
+      }));
+    } else {
+      await deleteDoc(doc(db, "documents", id));
+    }
+    await writeAudit("DOCUMENT_DELETED", "document", id, "Removed shared document link");
+  };
+
   // Team (CEO only)
   const upsertUserProfile = async (profile: UserProfile) => {
     if (isDemo || !db) {
@@ -626,6 +674,8 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
         deleteExpense,
         addInvestment,
         deleteInvestment,
+        addDocument,
+        deleteDocument,
         upsertUserProfile,
         approveUser,
         rejectUser,

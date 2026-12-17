@@ -304,8 +304,14 @@ function TeamContent() {
                 <td className="py-2 px-3 text-emerald-300">Full</td>
               </tr>
               <tr>
-                <td className="py-2 pr-4">Reports &amp; Google Sheet</td>
-                <td className="py-2 px-3 text-emerald-300">View + Edit + Sync</td>
+                <td className="py-2 pr-4">Docs &amp; Sheets Library</td>
+                <td className="py-2 px-3 text-emerald-300">Add + View + Edit + Delete all</td>
+                <td className="py-2 px-3 text-cyan-300">Add + View + Delete own</td>
+                <td className="py-2 px-3 text-cyan-300">Add + View + Delete own</td>
+              </tr>
+              <tr>
+                <td className="py-2 pr-4">Reports &amp; Main Sheet Sync</td>
+                <td className="py-2 px-3 text-emerald-300">View + Edit + Sync + URLs</td>
                 <td className="py-2 px-3 text-amber-300">View only</td>
                 <td className="py-2 px-3 text-cyan-300">View + Update/Sync</td>
               </tr>
