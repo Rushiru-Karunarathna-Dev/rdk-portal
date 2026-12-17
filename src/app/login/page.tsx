@@ -111,22 +111,11 @@ export default function LoginPage() {
   };
 
   return (
-    <div className="relative flex min-h-screen items-center justify-center overflow-hidden bg-[#040914] px-4 py-12">
-      {/* Generated widescreen background wallpaper */}
-      <Image
-        src="/login-bg.jpg"
-        alt=""
-        fill
-        priority
-        sizes="100vw"
-        className="pointer-events-none object-cover object-center opacity-85"
-      />
-      {/* Subtle vignette overlay so the centered card stays crisp and high-contrast */}
-      <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-[#040914]/55 via-[#060d1a]/35 to-[#040914]/75" />
-      <div className="pointer-events-none absolute top-1/2 left-1/2 h-[520px] w-[520px] -translate-x-1/2 -translate-y-1/2 rounded-full bg-cyan-500/10 blur-[120px]" />
+    <div className="relative flex min-h-screen items-center justify-center overflow-hidden bg-[#060d1a] px-4 py-12">
+      <div className="pointer-events-none absolute -top-40 left-1/2 h-[480px] w-[480px] -translate-x-1/2 rounded-full bg-cyan-500/10 blur-[120px]" />
 
       <div className="relative z-10 w-full max-w-md">
-        <div className="rounded-3xl border border-cyan-500/20 bg-[#0b162c]/80 p-8 shadow-2xl shadow-black/60 backdrop-blur-xl">
+        <div className="rounded-3xl border border-slate-800/90 bg-[#0b162c]/95 p-8 shadow-2xl shadow-cyan-950/30 backdrop-blur">
           <div className="flex flex-col items-center text-center">
             <div className="rounded-2xl bg-white px-5 py-3 shadow-lg shadow-cyan-500/15">
               <Image
