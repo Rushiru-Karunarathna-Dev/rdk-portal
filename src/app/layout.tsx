@@ -6,6 +6,14 @@ export const metadata: Metadata = {
   title: "RDK Software | Internal Management Portal",
   description:
     "Internal operations, project, and finance portal for RDK Software (Pvt) Ltd.",
+  icons: {
+    icon: [
+      { url: "/rdk-favicon.png?v=2", type: "image/png", sizes: "64x64" },
+      { url: "/favicon.ico?v=2", sizes: "any" },
+    ],
+    shortcut: "/rdk-favicon.png?v=2",
+    apple: "/rdk-apple-icon.png?v=2",
+  },
 };
 
 export default function RootLayout({
