@@ -1,0 +1,144 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isBootstrapCEO() {
+      return isSignedIn()
+        && request.auth.token.email == 'rushiru.karunarathna.dev@gmail.com'
+        && request.auth.token.email_verified == true;
+    }
+
+    function userDoc() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function isActiveUser() {
+      return isSignedIn()
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && userDoc().active == true
+        && userDoc().status == 'approved';
+    }
+
+    function hasRole(role) {
+      return isActiveUser() && userDoc().role == role;
+    }
+
+    function isCEO() {
+      return hasRole('ceo') || isBootstrapCEO();
+    }
+
+    function isDirector() {
+      return hasRole('director');
+    }
+
+    function isAccountant() {
+      return hasRole('accountant');
+    }
+
+    function isLeadership() {
+      return isCEO() || isDirector();
+    }
+
+    // Users collection:
+    // - Signed-in user can read their own profile (to check pending/approved status)
+    // - Active approved users can read the team directory
+    // - First-time CEO (rushiru.karunarathna.dev@gmail.com) can bootstrap their own approved CEO doc
+    // - Any other first-time Google user can ONLY create a 'pending' / inactive access request
+    // - Only CEO can approve, assign roles, update, or delete user profiles
+    match /users/{userId} {
+      allow read: if isSignedIn() && (request.auth.uid == userId || isActiveUser() || isBootstrapCEO());
+
+      allow create: if isCEO()
+        || (
+          isBootstrapCEO()
+          && request.auth.uid == userId
+          && request.resource.data.role == 'ceo'
+          && request.resource.data.status == 'approved'
+          && request.resource.data.active == true
+          && request.resource.data.email == request.auth.token.email
+        )
+        || (
+          isSignedIn()
+          && request.auth.uid == userId
+          && request.resource.data.role == 'pending'
+          && request.resource.data.status == 'pending'
+          && request.resource.data.active == false
+          && request.resource.data.email == request.auth.token.email
+        );
+
+      allow update, delete: if isCEO();
+    }
+
+    // Inquiries / Leads: CEO & Directors only
+    match /inquiries/{docId} {
+      allow read, write: if isLeadership();
+    }
+
+    // Clients: All active users can read (Accountant needs billing info); CEO & Directors can write
+    match /clients/{docId} {
+      allow read: if isActiveUser();
+      allow write: if isLeadership();
+    }
+
+    // Projects & Milestones: All active users can read; CEO & Directors can write
+    match /projects/{docId} {
+      allow read: if isActiveUser();
+      allow write: if isLeadership();
+    }
+
+    // Invoices: All active users can read; CEO & Accountant can write
+    match /invoices/{docId} {
+      allow read: if isActiveUser();
+      allow write: if isCEO() || isAccountant();
+    }
+
+    // Expenses:
+    // - All active users can read and submit (must start as 'pending' and match submittedByUid)
+    // - Only CEO can approve/reject >= LKR 100,000; CEO or Director can approve/reject < 100,000 (Directors cannot self-approve)
+    // - Accountant can ONLY mark already-approved personal expenses as reimbursed
+    // - Only CEO can delete
+    match /expenses/{docId} {
+      allow read: if isActiveUser();
+      allow create: if isActiveUser()
+        && request.resource.data.status == 'pending'
+        && request.resource.data.submittedByUid == request.auth.uid;
+      allow update: if isCEO()
+        || (
+          isDirector()
+          && resource.data.submittedByUid != request.auth.uid
+          && resource.data.amount < 100000
+          && request.resource.data.amount == resource.data.amount
+        )
+        || (
+          isAccountant()
+          && resource.data.status == 'approved'
+          && resource.data.paymentSource == 'personal'
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reimbursed', 'reimbursedAt', 'reimbursedByName'])
+        );
+      allow delete: if isCEO();
+    }
+
+    // Investments / Capital Injections: All active users can read; CEO & Accountant can write
+    match /investments/{docId} {
+      allow read: if isActiveUser();
+      allow write: if isCEO() || isAccountant();
+    }
+
+    // Settings (e.g., Google Sheets webhook URL): CEO & Accountant can manage; Directors can read
+    match /settings/{docId} {
+      allow read: if isActiveUser();
+      allow write: if isCEO() || isAccountant();
+    }
+
+    // Audit Logs: Append-only for active users; only CEO can read; immutable (no update/delete)
+    match /auditLogs/{docId} {
+      allow read: if isCEO();
+      allow create: if isActiveUser();
+      allow update, delete: if false;
+    }
+  }
+}
