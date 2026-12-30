@@ -50,6 +50,13 @@ const EMPTY_DATA: PortalData = {
 
 interface DataContextValue extends PortalData {
   loadingData: boolean;
+  /** Safe append-only activity logger for auth, navigation, exports, settings, and external links */
+  logActivity: (
+    action: string,
+    entity: AuditLog["entity"],
+    entityId: string,
+    details: string
+  ) => Promise<void>;
   // Inquiries
   addInquiry: (input: Omit<Inquiry, "id" | "createdAt" | "createdBy">) => Promise<void>;
   updateInquiry: (id: string, patch: Partial<Inquiry>) => Promise<void>;
@@ -157,6 +164,42 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
     [isDemo, mutateDemo, user]
   );
 
+  const logActivity: DataContextValue["logActivity"] = useCallback(
+    async (action, entity, entityId, details) => {
+      try {
+        await writeAudit(action, entity, entityId, details);
+      } catch (err) {
+        console.error("Audit log error:", err);
+      }
+    },
+    [writeAudit]
+  );
+
+  // Log login once per browser session for each signed-in user.
+  useEffect(() => {
+    if (!user || typeof window === "undefined") return;
+    const key = `rdk_audit_login_${user.uid}`;
+    try {
+      if (window.sessionStorage.getItem(key) === "1") return;
+      window.sessionStorage.setItem(key, "1");
+    } catch {
+      return;
+    }
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (cancelled) return;
+      void logActivity(
+        "USER_LOGIN",
+        "auth",
+        user.uid,
+        `${user.name} (${user.email}) signed in as ${user.role.toUpperCase()}`
+      );
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [logActivity, user]);
+
   useEffect(() => {
     if (!user) return;
 
@@ -248,12 +291,18 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
   };
 
   const deleteInquiry = async (id: string) => {
+    const existing = data.inquiries.find((i) => i.id === id);
     if (isDemo || !db) {
       mutateDemo((prev) => ({ ...prev, inquiries: prev.inquiries.filter((i) => i.id !== id) }));
     } else {
       await deleteDoc(doc(db, "inquiries", id));
     }
-    await writeAudit("INQUIRY_DELETED", "inquiry", id, "Deleted inquiry");
+    await writeAudit(
+      "INQUIRY_DELETED",
+      "inquiry",
+      id,
+      `Deleted inquiry${existing ? ` from ${existing.companyName || existing.prospectName}` : ""}`
+    );
   };
 
   // Clients
@@ -283,12 +332,18 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
   };
 
   const deleteClient = async (id: string) => {
+    const existing = data.clients.find((c) => c.id === id);
     if (isDemo || !db) {
       mutateDemo((prev) => ({ ...prev, clients: prev.clients.filter((c) => c.id !== id) }));
     } else {
       await deleteDoc(doc(db, "clients", id));
     }
-    await writeAudit("CLIENT_DELETED", "client", id, "Deleted client");
+    await writeAudit(
+      "CLIENT_DELETED",
+      "client",
+      id,
+      `Deleted client${existing ? ` ${existing.companyName || existing.name}` : ""}`
+    );
   };
 
   const convertInquiryToClient = async (inquiry: Inquiry) => {
@@ -332,7 +387,22 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
     const project = data.projects.find((p) => p.id === projectId);
     if (!project) return;
     const nextMilestones = [...project.milestones, { id: generateId("ms"), ...milestone }];
-    await updateProject(projectId, { milestones: nextMilestones });
+    if (isDemo || !db) {
+      mutateDemo((prev) => ({
+        ...prev,
+        projects: prev.projects.map((p) =>
+          p.id === projectId ? { ...p, milestones: nextMilestones } : p
+        ),
+      }));
+    } else {
+      await updateDoc(doc(db, "projects", projectId), { milestones: nextMilestones });
+    }
+    await writeAudit(
+      "MILESTONE_ADDED",
+      "project",
+      projectId,
+      `Added milestone "${milestone.title}" on project ${project.name}`
+    );
   };
 
   const updateMilestoneStatus = async (
@@ -342,10 +412,26 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
   ) => {
     const project = data.projects.find((p) => p.id === projectId);
     if (!project) return;
+    const targetMilestone = project.milestones.find((m) => m.id === milestoneId);
     const nextMilestones = project.milestones.map((m) =>
       m.id === milestoneId ? { ...m, status } : m
     );
-    await updateProject(projectId, { milestones: nextMilestones });
+    if (isDemo || !db) {
+      mutateDemo((prev) => ({
+        ...prev,
+        projects: prev.projects.map((p) =>
+          p.id === projectId ? { ...p, milestones: nextMilestones } : p
+        ),
+      }));
+    } else {
+      await updateDoc(doc(db, "projects", projectId), { milestones: nextMilestones });
+    }
+    await writeAudit(
+      "MILESTONE_UPDATED",
+      "project",
+      projectId,
+      `Set milestone "${targetMilestone?.title ?? milestoneId}" to ${status} on project ${project.name}`
+    );
   };
 
   // Invoices
@@ -397,12 +483,20 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
   };
 
   const deleteInvoice = async (id: string) => {
+    const existing = data.invoices.find((i) => i.id === id);
     if (isDemo || !db) {
       mutateDemo((prev) => ({ ...prev, invoices: prev.invoices.filter((i) => i.id !== id) }));
     } else {
       await deleteDoc(doc(db, "invoices", id));
     }
-    await writeAudit("INVOICE_DELETED", "invoice", id, "Deleted invoice");
+    await writeAudit(
+      "INVOICE_DELETED",
+      "invoice",
+      id,
+      existing
+        ? `Deleted invoice ${existing.invoiceNumber} (${existing.clientName}, LKR ${existing.total.toLocaleString()})`
+        : "Deleted invoice"
+    );
   };
 
   // Expenses
@@ -484,12 +578,20 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
   };
 
   const deleteExpense = async (id: string) => {
+    const existing = data.expenses.find((e) => e.id === id);
     if (isDemo || !db) {
       mutateDemo((prev) => ({ ...prev, expenses: prev.expenses.filter((e) => e.id !== id) }));
     } else {
       await deleteDoc(doc(db, "expenses", id));
     }
-    await writeAudit("EXPENSE_DELETED", "expense", id, "Deleted expense");
+    await writeAudit(
+      "EXPENSE_DELETED",
+      "expense",
+      id,
+      existing
+        ? `Deleted expense "${existing.title}" (LKR ${existing.amount.toLocaleString()})`
+        : "Deleted expense"
+    );
   };
 
   // Investments / Capital
@@ -519,6 +621,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
   };
 
   const deleteInvestment = async (id: string) => {
+    const existing = data.investments.find((i) => i.id === id);
     if (isDemo || !db) {
       mutateDemo((prev) => ({
         ...prev,
@@ -527,7 +630,14 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
     } else {
       await deleteDoc(doc(db, "investments", id));
     }
-    await writeAudit("INVESTMENT_DELETED", "investment", id, "Deleted investment entry");
+    await writeAudit(
+      "INVESTMENT_DELETED",
+      "investment",
+      id,
+      existing
+        ? `Deleted ${existing.type} "${existing.title}" (${existing.investorName}, LKR ${existing.amount.toLocaleString()})`
+        : "Deleted investment entry"
+    );
   };
 
   // Shared Docs & Sheets
@@ -559,6 +669,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
   };
 
   const deleteDocument = async (id: string) => {
+    const existing = data.documents.find((d) => d.id === id);
     if (isDemo || !db) {
       mutateDemo((prev) => ({
         ...prev,
@@ -567,7 +678,12 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
     } else {
       await deleteDoc(doc(db, "documents", id));
     }
-    await writeAudit("DOCUMENT_DELETED", "document", id, "Removed shared document link");
+    await writeAudit(
+      "DOCUMENT_DELETED",
+      "document",
+      id,
+      existing ? `Removed shared document: ${existing.title}` : "Removed shared document link"
+    );
   };
 
   // Team (CEO only)
@@ -630,6 +746,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
   };
 
   const deleteUserProfile = async (uid: string) => {
+    const existing = data.users.find((u) => u.uid === uid);
     if (isDemo || !db) {
       mutateDemo((prev) => ({
         ...prev,
@@ -638,7 +755,12 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
     } else {
       await deleteDoc(doc(db, "users", uid));
     }
-    await writeAudit("USER_DELETED", "user", uid, "Removed user profile");
+    await writeAudit(
+      "USER_DELETED",
+      "user",
+      uid,
+      existing ? `Removed user profile: ${existing.name} (${existing.email})` : "Removed user profile"
+    );
   };
 
   const resetDemo = () => {
@@ -653,6 +775,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
       value={{
         ...exposedData,
         loadingData: user ? loadingData : false,
+        logActivity,
         addInquiry,
         updateInquiry,
         deleteInquiry,

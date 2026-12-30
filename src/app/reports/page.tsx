@@ -38,7 +38,7 @@ function getGoogleSheetEmbedUrl(rawUrl: string, mode: "view" | "edit"): string |
 
 function ReportsContent() {
   const { user, isDemo } = useAuth();
-  const { invoices, expenses, investments, projects } = useData();
+  const { invoices, expenses, investments, projects, logActivity } = useData();
   const isCEO = user?.role === "ceo";
   const canConfigureSheets = isCEO;
   const canSyncSheets = isCEO || user?.role === "accountant";
@@ -317,6 +317,7 @@ function ReportsContent() {
         { merge: true }
       );
     }
+    await logActivity("SETTINGS_UPDATED", "settings", "integrations", "Updated integration links (Sheet / Webhook / Android APK)");
     setSavedNotice(true);
     setTimeout(() => setSavedNotice(false), 2000);
   };
@@ -333,6 +334,7 @@ function ReportsContent() {
       const json = (await res.json()) as { ok: boolean; error?: string };
       if (!json.ok) {
         setSyncMsg({ ok: false, text: json.error ?? "Sync failed." });
+        void logActivity("SHEETS_SYNC_FAILED", "report", "google-sheets", `Google Sheets sync failed: ${json.error ?? "unknown error"}`);
       } else {
         const now = new Date().toISOString();
         setLastSyncedAt(now);
@@ -345,6 +347,7 @@ function ReportsContent() {
             { merge: true }
           );
         }
+        void logActivity("SHEETS_SYNCED", "report", "google-sheets", "Synced 6 financial tabs to Google Sheets");
         setSyncMsg({
           ok: true,
           text: "Synced 6 tabs (Summary, Projects, Invoices, Expenses, Investments, Reimbursements) to Google Sheets!",
@@ -366,11 +369,13 @@ function ReportsContent() {
       ["Month", "Collected Income (LKR)", "Approved Expenses (LKR)", "Net (LKR)"],
       months.map(([m, v]) => [m, v.income, v.expense, v.income - v.expense])
     );
+    void logActivity("CSV_EXPORTED", "report", "financial-summary", "Exported financial summary CSV");
   };
 
   const handleExportProjects = () => {
     const p = buildSheetsPayload().projects;
     downloadCSV(`rdk-projects-pnl-${todayISO()}.csv`, p.headers, p.rows);
+    void logActivity("CSV_EXPORTED", "report", "projects-pnl", "Exported projects P&L CSV");
   };
 
   return (

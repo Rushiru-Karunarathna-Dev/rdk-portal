@@ -14,7 +14,7 @@ import type { InvestmentType, PaymentMethod } from "@/lib/types";
 
 function InvestmentsContent() {
   const { user } = useAuth();
-  const { investments, invoices, expenses, users, addInvestment, deleteInvestment } = useData();
+  const { investments, invoices, expenses, users, addInvestment, deleteInvestment, logActivity } = useData();
   const canEdit = hasPermission(user?.role, "manage_investments");
 
   const finance = computeCompanyFinance(investments, invoices, expenses);
@@ -91,6 +91,7 @@ function InvestmentsContent() {
         i.notes ?? "",
       ])
     );
+    void logActivity("CSV_EXPORTED", "report", "investments", `Exported ${investments.length} investment entries to CSV`);
   };
 
   return (

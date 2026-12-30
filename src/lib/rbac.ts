@@ -13,6 +13,8 @@ export const COMPANY_INFO = {
     "https://docs.google.com/spreadsheets/d/1uevanvJ2z782r5fZR5lq-RR8_Z-Wm8qqDzKSNUA6AdM/edit",
   androidApkUrl:
     "https://drive.google.com/file/d/1pnOt3MirRIk5pqTNlasQHCdBjvuWO0Zu/view?usp=sharing",
+  websiteUrl: "https://rdksoftware.com",
+  pricingUrl: "https://rdksoftware.com/pricing",
   launchDate: "2027-01-01",
   currency: "LKR",
   ceoApprovalThreshold: 100000, // Expenses >= LKR 100,000 require CEO approval

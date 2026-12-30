@@ -76,6 +76,7 @@ function InvoicesContent() {
     updateInvoice,
     recordInvoicePayment,
     deleteInvoice,
+    logActivity,
   } = useData();
   const canEdit = hasPermission(user?.role, "manage_invoices");
 
@@ -202,6 +203,7 @@ function InvoicesContent() {
         i.status,
       ])
     );
+    void logActivity("CSV_EXPORTED", "report", "invoices", `Exported ${invoices.length} invoices to CSV`);
   };
 
   return (
@@ -368,13 +370,19 @@ function InvoicesContent() {
                   <>
                     <button
                       type="button"
-                      onClick={() => window.print()}
+                      onClick={() => {
+                        void logActivity("INVOICE_PRINTED", "invoice", previewInvoice.id, `Printed / exported PDF for ${previewInvoice.invoiceNumber}`);
+                        window.print();
+                      }}
                       className="inline-flex items-center gap-1.5 rounded-xl bg-cyan-500 px-3.5 py-2 text-xs font-semibold text-slate-950 hover:bg-cyan-400"
                     >
                       <Printer className="h-4 w-4" /> Print / PDF
                     </button>
                     <a
                       href={mailHref}
+                      onClick={() =>
+                        void logActivity("INVOICE_SENT_EMAIL", "invoice", previewInvoice.id, `Opened email draft for ${previewInvoice.invoiceNumber} (${previewInvoice.clientName})`)
+                      }
                       className="inline-flex items-center gap-1.5 rounded-xl border border-blue-500/40 bg-blue-500/15 px-3.5 py-2 text-xs font-semibold text-blue-200 hover:bg-blue-500/25"
                     >
                       <Mail className="h-4 w-4" /> Send Email
@@ -383,6 +391,9 @@ function InvoicesContent() {
                       href={waHref}
                       target="_blank"
                       rel="noreferrer"
+                      onClick={() =>
+                        void logActivity("INVOICE_SENT_WHATSAPP", "invoice", previewInvoice.id, `Opened WhatsApp share for ${previewInvoice.invoiceNumber} (${previewInvoice.clientName})`)
+                      }
                       className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-500/40 bg-emerald-500/15 px-3.5 py-2 text-xs font-semibold text-emerald-200 hover:bg-emerald-500/25"
                     >
                       <MessageCircle className="h-4 w-4" /> WhatsApp

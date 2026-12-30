@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import { usePathname, useRouter } from "next/navigation";
@@ -13,6 +13,7 @@ import {
   FileText,
   FolderKanban,
   FolderOpen,
+  Globe,
   Inbox,
   Landmark,
   LayoutDashboard,
@@ -22,6 +23,7 @@ import {
   RotateCcw,
   ShieldCheck,
   Smartphone,
+  Tag,
   Users,
   X,
 } from "lucide-react";
@@ -66,13 +68,27 @@ export function PortalShell({
   requiredPermission?: Permission;
 }) {
   const { user, loading, isDemo, signInDemo, signOut } = useAuth();
-  const { users, resetDemo } = useData();
+  const { users, resetDemo, logActivity } = useData();
   const pathname = usePathname();
   const router = useRouter();
   const [mobileOpen, setMobileOpen] = useState(false);
+  const lastLoggedPath = useRef<string>("");
   const [apkUrl, setApkUrl] = useState(
     process.env.NEXT_PUBLIC_ANDROID_APK_URL || COMPANY_INFO.androidApkUrl
   );
+
+  // Track which portal pages each user opens (deduplicated per navigation).
+  useEffect(() => {
+    if (!user || !pathname) return;
+    const key = `${user.uid}:${pathname}`;
+    if (lastLoggedPath.current === key) return;
+    lastLoggedPath.current = key;
+    const match = NAV_ITEMS.find((item) =>
+      item.href === "/" ? pathname === "/" : pathname.startsWith(item.href)
+    );
+    const label = match ? match.label : pathname;
+    void logActivity("PAGE_VIEWED", "navigation", pathname, `Opened ${label} page (${pathname})`);
+  }, [logActivity, pathname, user]);
 
   useEffect(() => {
     if (!user) return;
@@ -186,6 +202,9 @@ export function PortalShell({
           href={COMPANY_INFO.googleSheetUrl}
           target="_blank"
           rel="noopener noreferrer"
+          onClick={() =>
+            void logActivity("EXTERNAL_LINK_OPENED", "navigation", "google-sheet", "Clicked Open Google Sheet")
+          }
           className="flex items-center gap-2.5 rounded-xl border border-emerald-500/20 bg-emerald-500/5 px-3.5 py-2 text-xs font-medium text-emerald-300 transition hover:border-emerald-500/40 hover:bg-emerald-500/15"
         >
           <FileSpreadsheet className="h-4 w-4 shrink-0 text-emerald-400" />
@@ -197,6 +216,9 @@ export function PortalShell({
             href={apkUrl.trim()}
             target="_blank"
             rel="noopener noreferrer"
+            onClick={() =>
+              void logActivity("EXTERNAL_LINK_OPENED", "navigation", "android-apk", "Clicked Download Android App")
+            }
             className="flex items-center gap-2.5 rounded-xl border border-cyan-500/25 bg-cyan-500/10 px-3.5 py-2 text-xs font-medium text-cyan-200 transition hover:border-cyan-400/50 hover:bg-cyan-500/20"
           >
             <Smartphone className="h-4 w-4 shrink-0 text-cyan-400" />
@@ -220,6 +242,32 @@ export function PortalShell({
             <Download className="h-3 w-3 opacity-60" />
           </button>
         )}
+        <a
+          href={COMPANY_INFO.websiteUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          onClick={() =>
+            void logActivity("EXTERNAL_LINK_OPENED", "navigation", "website", "Clicked Open Website")
+          }
+          className="flex items-center gap-2.5 rounded-xl border border-blue-500/25 bg-blue-500/10 px-3.5 py-2 text-xs font-medium text-blue-200 transition hover:border-blue-400/50 hover:bg-blue-500/20"
+        >
+          <Globe className="h-4 w-4 shrink-0 text-blue-400" />
+          <span className="flex-1">Open Website</span>
+          <ExternalLink className="h-3 w-3 opacity-70" />
+        </a>
+        <a
+          href={COMPANY_INFO.pricingUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          onClick={() =>
+            void logActivity("EXTERNAL_LINK_OPENED", "navigation", "pricing", "Clicked View Pricing")
+          }
+          className="flex items-center gap-2.5 rounded-xl border border-amber-500/25 bg-amber-500/10 px-3.5 py-2 text-xs font-medium text-amber-200 transition hover:border-amber-400/50 hover:bg-amber-500/20"
+        >
+          <Tag className="h-4 w-4 shrink-0 text-amber-400" />
+          <span className="flex-1">View Pricing</span>
+          <ExternalLink className="h-3 w-3 opacity-70" />
+        </a>
       </div>
 
       <div className="border-t border-slate-800/80 p-4">
@@ -258,6 +306,12 @@ export function PortalShell({
         <button
           type="button"
           onClick={async () => {
+            await logActivity("USER_LOGOUT", "auth", user.uid, `${user.name} (${user.email}) signed out`);
+            try {
+              window.sessionStorage.removeItem(`rdk_audit_login_${user.uid}`);
+            } catch {
+              // ignore storage errors
+            }
             await signOut();
             router.replace("/login");
           }}

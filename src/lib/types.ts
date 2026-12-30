@@ -196,7 +196,10 @@ export interface AuditLog {
     | "investment"
     | "document"
     | "user"
-    | "auth";
+    | "auth"
+    | "settings"
+    | "report"
+    | "navigation";
   entityId: string;
   details: string;
   actorUid: string;

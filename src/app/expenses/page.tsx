@@ -44,6 +44,7 @@ function ExpensesContent() {
     reviewExpense,
     markExpenseReimbursed,
     deleteExpense,
+    logActivity,
   } = useData();
 
   const [statusFilter, setStatusFilter] = useState<string>("all");
@@ -192,6 +193,7 @@ function ExpensesContent() {
         e.receiptUrl ?? "",
       ])
     );
+    void logActivity("CSV_EXPORTED", "report", "expenses", `Exported ${expenses.length} expenses to CSV`);
   };
 
   return (
