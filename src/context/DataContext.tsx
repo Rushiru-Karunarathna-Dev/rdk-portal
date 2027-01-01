@@ -21,7 +21,28 @@ import {
 } from "@/lib/demo-store";
 import { generateId } from "@/lib/format";
 import { hasPermission } from "@/lib/rbac";
+import {
+  buildTrackerPayload,
+  deleteDemoTracker,
+  deleteTestingTracker,
+  generateProjectCode,
+  generateTrackerToken,
+  getProjectDisplayCode,
+  getStageProgressMap,
+  resolveStageFromProgress,
+  saveDemoTracker,
+  saveTestingTracker,
+} from "@/lib/tracker";
+import {
+  clearTestingSession,
+  createEmptyTestingData,
+  loadTestingData,
+  readTestingCookie,
+  saveTestingData,
+  setTestingCookie,
+} from "@/lib/testing-mode";
 import type {
+  AppUpdateRelease,
   AuditLog,
   Client,
   Expense,
@@ -30,7 +51,11 @@ import type {
   Invoice,
   Milestone,
   Project,
+  ProjectDailyUpdate,
+  ShareAllocation,
   SharedDocument,
+  StageProgressMap,
+  TrackableStage,
   UserProfile,
   UserRole,
 } from "@/lib/types";
@@ -50,6 +75,18 @@ const EMPTY_DATA: PortalData = {
 
 interface DataContextValue extends PortalData {
   loadingData: boolean;
+  /** True when CEO/Director has turned on cookie-guarded Testing Mode */
+  testingMode: boolean;
+  canUseTestingMode: boolean;
+  setTestingMode: (enabled: boolean) => void;
+  resetTestingData: () => void;
+  /** Official Company Shares / Equity Registry (NEVER simulated in Testing Mode) */
+  shares: ShareAllocation[];
+  upsertShare: (
+    input: Omit<ShareAllocation, "id" | "createdAt" | "updatedBy">,
+    existingId?: string
+  ) => Promise<void>;
+  deleteShare: (id: string) => Promise<void>;
   /** Safe append-only activity logger for auth, navigation, exports, settings, and external links */
   logActivity: (
     action: string,
@@ -67,7 +104,7 @@ interface DataContextValue extends PortalData {
   updateClient: (id: string, patch: Partial<Client>) => Promise<void>;
   deleteClient: (id: string) => Promise<void>;
   // Projects
-  addProject: (input: Omit<Project, "id" | "createdAt">) => Promise<void>;
+  addProject: (input: Omit<Project, "id" | "createdAt">) => Promise<Project | undefined>;
   updateProject: (id: string, patch: Partial<Project>) => Promise<void>;
   addMilestone: (projectId: string, milestone: Omit<Milestone, "id">) => Promise<void>;
   updateMilestoneStatus: (
@@ -75,8 +112,37 @@ interface DataContextValue extends PortalData {
     milestoneId: string,
     status: Milestone["status"]
   ) => Promise<void>;
+  // Client live tracker
+  updateStageProgress: (projectId: string, stage: TrackableStage, percent: number) => Promise<void>;
+  enableProjectTracker: (projectId: string, regenerate?: boolean) => Promise<string | null>;
+  setProjectTrackerEnabled: (projectId: string, enabled: boolean) => Promise<void>;
+  addDailyUpdate: (projectId: string, note: string, demoUrl?: string) => Promise<void>;
+  deleteDailyUpdate: (projectId: string, updateId: string) => Promise<void>;
+  addAppUpdate: (
+    projectId: string,
+    input: Pick<AppUpdateRelease, "version" | "title" | "notes" | "targetDate">
+  ) => Promise<void>;
+  updateAppUpdate: (
+    projectId: string,
+    updateId: string,
+    patch: Partial<
+      Pick<
+        AppUpdateRelease,
+        | "version"
+        | "title"
+        | "notes"
+        | "status"
+        | "progress"
+        | "targetDate"
+        | "releasedAt"
+        | "completionEmailSentAt"
+        | "completionEmailTo"
+      >
+    >
+  ) => Promise<void>;
+  deleteAppUpdate: (projectId: string, updateId: string) => Promise<void>;
   // Invoices
-  addInvoice: (input: Omit<Invoice, "id" | "createdAt" | "createdBy">) => Promise<void>;
+  addInvoice: (input: Omit<Invoice, "id" | "createdAt" | "createdBy">) => Promise<string | undefined>;
   updateInvoice: (id: string, patch: Partial<Invoice>) => Promise<void>;
   recordInvoicePayment: (invoice: Invoice, paymentAmount: number) => Promise<void>;
   deleteInvoice: (id: string) => Promise<void>;
@@ -121,18 +187,101 @@ interface DataContextValue extends PortalData {
 
 const DataContext = createContext<DataContextValue | undefined>(undefined);
 
+const DEMO_SHARES_KEY = "rdk_portal_demo_shares_v1";
+
+function loadDemoShares(): ShareAllocation[] {
+  if (typeof window === "undefined") return [];
+  try {
+    const raw = window.localStorage.getItem(DEMO_SHARES_KEY);
+    return raw ? (JSON.parse(raw) as ShareAllocation[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveDemoShares(items: ShareAllocation[]): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(DEMO_SHARES_KEY, JSON.stringify(items));
+  } catch {
+    // ignore
+  }
+}
+
 export function DataProvider({ children }: { children: React.ReactNode }) {
   const { user, isDemo } = useAuth();
   const [data, setData] = useState<PortalData>(EMPTY_DATA);
+  const [shares, setShares] = useState<ShareAllocation[]>([]);
   const [loadingData, setLoadingData] = useState(true);
+  const [testingFlag, setTestingFlag] = useState(false);
 
-  const mutateDemo = useCallback((updater: (prev: PortalData) => PortalData) => {
-    setData((prev) => {
-      const next = updater({ ...EMPTY_DATA, ...prev });
-      saveDemoData(next);
-      return next;
+  const canUseTestingMode = Boolean(
+    user && (user.role === "ceo" || user.role === "director")
+  );
+  const testingMode = canUseTestingMode && testingFlag;
+  // When true, all operational CRUD routes into browser sandbox instead of Firestore.
+  const useSandbox = isDemo || testingMode || !isFirebaseConfigured || !db;
+
+  // Hydrate Testing Mode cookie once per load for CEO/Director only.
+  useEffect(() => {
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (cancelled) return;
+      if (canUseTestingMode) {
+        setTestingFlag(readTestingCookie());
+      } else {
+        setTestingFlag(false);
+      }
     });
-  }, []);
+    return () => {
+      cancelled = true;
+    };
+  }, [canUseTestingMode]);
+
+  const setTestingMode = useCallback(
+    (enabled: boolean) => {
+      if (!canUseTestingMode) return;
+      setTestingCookie(enabled);
+      setTestingFlag(enabled);
+      if (enabled) {
+        setData((prev) => loadTestingData(prev.users));
+      } else if (isDemo || !isFirebaseConfigured || !db) {
+        setData(loadDemoData());
+      }
+    },
+    [canUseTestingMode, isDemo]
+  );
+
+  const resetTestingData = useCallback(() => {
+    if (!canUseTestingMode) return;
+    setData((prev) => {
+      const empty = createEmptyTestingData(prev.users);
+      saveTestingData(empty);
+      return empty;
+    });
+    if (typeof window !== "undefined") {
+      try {
+        window.localStorage.removeItem("rdk_portal_testing_trackers_v1");
+      } catch {
+        // ignore
+      }
+    }
+  }, [canUseTestingMode]);
+
+  const mutateDemo = useCallback(
+    (updater: (prev: PortalData) => PortalData) => {
+      setData((prev) => {
+        const next = updater({ ...EMPTY_DATA, ...prev });
+        if (testingMode) {
+          saveTestingData(next);
+        } else {
+          saveDemoData(next);
+        }
+        return next;
+      });
+    },
+    [testingMode]
+  );
 
   const writeAudit = useCallback(
     async (
@@ -152,16 +301,23 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
         actorRole: user.role,
         createdAt: new Date().toISOString(),
       };
-      if (isDemo || !db) {
+      if (testingMode && entity !== "share") {
         mutateDemo((prev) => ({
           ...prev,
           auditLogs: [{ id: generateId("log"), ...entry }, ...prev.auditLogs],
         }));
+      } else if (isDemo || !db) {
+        const target = loadDemoData();
+        const nextLogs = [{ id: generateId("log"), ...entry }, ...target.auditLogs];
+        saveDemoData({ ...target, auditLogs: nextLogs });
+        if (!testingMode) {
+          setData((prev) => ({ ...prev, auditLogs: nextLogs }));
+        }
       } else {
         await addDoc(collection(db, "auditLogs"), entry);
       }
     },
-    [isDemo, mutateDemo, user]
+    [isDemo, mutateDemo, testingMode, user]
   );
 
   const logActivity: DataContextValue["logActivity"] = useCallback(
@@ -200,8 +356,59 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
     };
   }, [logActivity, user]);
 
+  // Always subscribe to REAL Company Shares (NEVER simulated in Testing Mode).
+  useEffect(() => {
+    if (!user || !hasPermission(user.role, "view_shares")) return;
+    if (isDemo || !isFirebaseConfigured || !db) {
+      let cancelled = false;
+      queueMicrotask(() => {
+        if (!cancelled) setShares(loadDemoShares());
+      });
+      return () => {
+        cancelled = true;
+      };
+    }
+    const q = query(collection(db, "shares"), orderBy("createdAt", "desc"));
+    return onSnapshot(
+      q,
+      (snap) => {
+        setShares(
+          snap.docs.map((d) => ({
+            id: d.id,
+            ...(d.data() as Omit<ShareAllocation, "id">),
+          }))
+        );
+      },
+      (err) => {
+        console.error("Firestore listener error on shares:", err);
+      }
+    );
+  }, [isDemo, user]);
+
+  // Clear testing storage if logout happened outside DataProvider.
+  useEffect(() => {
+    if (!user && !readTestingCookie()) {
+      clearTestingSession();
+    }
+  }, [user]);
+
   useEffect(() => {
     if (!user) return;
+
+    if (testingMode) {
+      let cancelled = false;
+      queueMicrotask(() => {
+        if (cancelled) return;
+        const usersFallback = isDemo || !db ? loadDemoData().users : [];
+        setData((prev) =>
+          loadTestingData(prev.users.length ? prev.users : usersFallback)
+        );
+        setLoadingData(false);
+      });
+      return () => {
+        cancelled = true;
+      };
+    }
 
     if (isDemo || !isFirebaseConfigured || !db) {
       let cancelled = false;
@@ -258,7 +465,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
     return () => {
       unsubs.forEach((u) => u());
     };
-  }, [isDemo, user]);
+  }, [isDemo, testingMode, user]);
 
   // Inquiries
   const addInquiry: DataContextValue["addInquiry"] = async (input) => {
@@ -269,7 +476,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
       createdBy: user.name,
     };
     let id = generateId("inq");
-    if (isDemo || !db) {
+    if (useSandbox || !db) {
       mutateDemo((prev) => ({ ...prev, inquiries: [{ id, ...payload }, ...prev.inquiries] }));
     } else {
       const refDoc = await addDoc(collection(db, "inquiries"), payload);
@@ -279,7 +486,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
   };
 
   const updateInquiry: DataContextValue["updateInquiry"] = async (id, patch) => {
-    if (isDemo || !db) {
+    if (useSandbox || !db) {
       mutateDemo((prev) => ({
         ...prev,
         inquiries: prev.inquiries.map((i) => (i.id === id ? { ...i, ...patch } : i)),
@@ -292,7 +499,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
 
   const deleteInquiry = async (id: string) => {
     const existing = data.inquiries.find((i) => i.id === id);
-    if (isDemo || !db) {
+    if (useSandbox || !db) {
       mutateDemo((prev) => ({ ...prev, inquiries: prev.inquiries.filter((i) => i.id !== id) }));
     } else {
       await deleteDoc(doc(db, "inquiries", id));
@@ -309,7 +516,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
   const addClient: DataContextValue["addClient"] = async (input) => {
     const payload: Omit<Client, "id"> = { ...input, createdAt: new Date().toISOString() };
     let id = generateId("cli");
-    if (isDemo || !db) {
+    if (useSandbox || !db) {
       mutateDemo((prev) => ({ ...prev, clients: [{ id, ...payload }, ...prev.clients] }));
     } else {
       const refDoc = await addDoc(collection(db, "clients"), payload);
@@ -320,7 +527,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
   };
 
   const updateClient: DataContextValue["updateClient"] = async (id, patch) => {
-    if (isDemo || !db) {
+    if (useSandbox || !db) {
       mutateDemo((prev) => ({
         ...prev,
         clients: prev.clients.map((c) => (c.id === id ? { ...c, ...patch } : c)),
@@ -333,7 +540,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
 
   const deleteClient = async (id: string) => {
     const existing = data.clients.find((c) => c.id === id);
-    if (isDemo || !db) {
+    if (useSandbox || !db) {
       mutateDemo((prev) => ({ ...prev, clients: prev.clients.filter((c) => c.id !== id) }));
     } else {
       await deleteDoc(doc(db, "clients", id));
@@ -359,44 +566,96 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
   };
 
   // Projects
+  const syncTracker = useCallback(
+    async (project: Project, previousToken?: string) => {
+      if (previousToken && previousToken !== project.trackerToken) {
+        if (testingMode) {
+          deleteTestingTracker(previousToken);
+        } else if (useSandbox || !db) {
+          deleteDemoTracker(previousToken);
+        } else {
+          try {
+            await deleteDoc(doc(db, "projectTrackers", previousToken));
+          } catch {
+            // ignore if already removed
+          }
+        }
+      }
+      if (!project.trackerToken) return;
+      const safePayload = buildTrackerPayload(project);
+      if (testingMode) {
+        saveTestingTracker(project.trackerToken, safePayload);
+      } else if (useSandbox || !db) {
+        saveDemoTracker(project.trackerToken, safePayload);
+      } else {
+        await setDoc(doc(db, "projectTrackers", project.trackerToken), safePayload);
+      }
+    },
+    [testingMode, useSandbox]
+  );
+
   const addProject: DataContextValue["addProject"] = async (input) => {
-    const payload: Omit<Project, "id"> = { ...input, createdAt: new Date().toISOString() };
+    const projectCode = input.projectCode?.trim() || generateProjectCode(data.projects);
+    const payload = Object.fromEntries(
+      Object.entries({
+        ...input,
+        projectCode,
+        createdAt: new Date().toISOString(),
+      }).filter(([, value]) => value !== undefined)
+    ) as Omit<Project, "id">;
     let id = generateId("prj");
-    if (isDemo || !db) {
+    if (useSandbox || !db) {
       mutateDemo((prev) => ({ ...prev, projects: [{ id, ...payload }, ...prev.projects] }));
     } else {
       const refDoc = await addDoc(collection(db, "projects"), payload);
       id = refDoc.id;
     }
-    await writeAudit("PROJECT_CREATED", "project", id, `Created project ${input.name}`);
+    await writeAudit("PROJECT_CREATED", "project", id, `Created project ${projectCode} — ${input.name}`);
+    const created: Project = { id, ...payload };
+    if (created.trackerToken) {
+      await syncTracker(created);
+    }
+    return created;
   };
 
   const updateProject: DataContextValue["updateProject"] = async (id, patch) => {
-    if (isDemo || !db) {
+    const current = data.projects.find((p) => p.id === id);
+    const cleanPatch = Object.fromEntries(
+      Object.entries(patch).filter(([, value]) => value !== undefined)
+    ) as Partial<Project>;
+    if (useSandbox || !db) {
       mutateDemo((prev) => ({
         ...prev,
-        projects: prev.projects.map((p) => (p.id === id ? { ...p, ...patch } : p)),
+        projects: prev.projects.map((p) => (p.id === id ? { ...p, ...cleanPatch } : p)),
       }));
     } else {
-      await updateDoc(doc(db, "projects", id), patch);
+      await updateDoc(doc(db, "projects", id), cleanPatch);
     }
-    await writeAudit("PROJECT_UPDATED", "project", id, `Updated project (${Object.keys(patch).join(", ")})`);
+    if (current && (current.trackerToken || cleanPatch.trackerToken)) {
+      await syncTracker({ ...current, ...cleanPatch }, current.trackerToken);
+    }
+    await writeAudit(
+      "PROJECT_UPDATED",
+      "project",
+      id,
+      `Updated project ${current ? getProjectDisplayCode(current) : id} (${Object.keys(cleanPatch).join(", ")})`
+    );
   };
 
   const addMilestone = async (projectId: string, milestone: Omit<Milestone, "id">) => {
     const project = data.projects.find((p) => p.id === projectId);
     if (!project) return;
     const nextMilestones = [...project.milestones, { id: generateId("ms"), ...milestone }];
-    if (isDemo || !db) {
+    const updated: Project = { ...project, milestones: nextMilestones };
+    if (useSandbox || !db) {
       mutateDemo((prev) => ({
         ...prev,
-        projects: prev.projects.map((p) =>
-          p.id === projectId ? { ...p, milestones: nextMilestones } : p
-        ),
+        projects: prev.projects.map((p) => (p.id === projectId ? updated : p)),
       }));
     } else {
       await updateDoc(doc(db, "projects", projectId), { milestones: nextMilestones });
     }
+    await syncTracker(updated);
     await writeAudit(
       "MILESTONE_ADDED",
       "project",
@@ -416,16 +675,16 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
     const nextMilestones = project.milestones.map((m) =>
       m.id === milestoneId ? { ...m, status } : m
     );
-    if (isDemo || !db) {
+    const updated: Project = { ...project, milestones: nextMilestones };
+    if (useSandbox || !db) {
       mutateDemo((prev) => ({
         ...prev,
-        projects: prev.projects.map((p) =>
-          p.id === projectId ? { ...p, milestones: nextMilestones } : p
-        ),
+        projects: prev.projects.map((p) => (p.id === projectId ? updated : p)),
       }));
     } else {
       await updateDoc(doc(db, "projects", projectId), { milestones: nextMilestones });
     }
+    await syncTracker(updated);
     await writeAudit(
       "MILESTONE_UPDATED",
       "project",
@@ -434,16 +693,282 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
     );
   };
 
+  const updateStageProgress: DataContextValue["updateStageProgress"] = async (
+    projectId,
+    stage,
+    percent
+  ) => {
+    const project = data.projects.find((p) => p.id === projectId);
+    if (!project) return;
+    const clamped = Math.min(100, Math.max(0, Math.round(percent)));
+    const nextMap: StageProgressMap = {
+      ...getStageProgressMap(project),
+      [stage]: clamped,
+    };
+    const nextStage = resolveStageFromProgress(nextMap);
+    const stageChanged = nextStage !== project.stage;
+    const patch: Partial<Project> = {
+      stageProgress: nextMap,
+      stage: nextStage,
+    };
+    const updated: Project = { ...project, ...patch };
+    if (useSandbox || !db) {
+      mutateDemo((prev) => ({
+        ...prev,
+        projects: prev.projects.map((p) => (p.id === projectId ? updated : p)),
+      }));
+    } else {
+      await updateDoc(doc(db, "projects", projectId), patch);
+    }
+    await syncTracker(updated);
+    await writeAudit(
+      stageChanged ? "STAGE_AUTO_ADVANCED" : "STAGE_PROGRESS_UPDATED",
+      "project",
+      projectId,
+      stageChanged
+        ? `${getProjectDisplayCode(project)}: ${stage} set to ${clamped}% — auto-advanced stage ${project.stage} → ${nextStage}`
+        : `${getProjectDisplayCode(project)}: ${stage} progress set to ${clamped}%`
+    );
+  };
+
+  const enableProjectTracker: DataContextValue["enableProjectTracker"] = async (
+    projectId,
+    regenerate = false
+  ) => {
+    const project = data.projects.find((p) => p.id === projectId);
+    if (!project) return null;
+    const prevToken = project.trackerToken;
+    const token = regenerate || !prevToken ? generateTrackerToken() : prevToken;
+    const projectCode = project.projectCode || getProjectDisplayCode(project);
+    const patch: Partial<Project> = {
+      projectCode,
+      trackerToken: token,
+      trackerEnabled: true,
+    };
+    const updated: Project = { ...project, ...patch };
+    if (useSandbox || !db) {
+      mutateDemo((prev) => ({
+        ...prev,
+        projects: prev.projects.map((p) => (p.id === projectId ? updated : p)),
+      }));
+    } else {
+      await updateDoc(doc(db, "projects", projectId), patch);
+    }
+    await syncTracker(updated, regenerate ? prevToken : undefined);
+    await writeAudit(
+      regenerate ? "TRACKER_REGENERATED" : "TRACKER_ENABLED",
+      "project",
+      projectId,
+      `${regenerate ? "Regenerated" : "Enabled"} client tracker link for ${projectCode} — ${project.name}`
+    );
+    return token;
+  };
+
+  const setProjectTrackerEnabled: DataContextValue["setProjectTrackerEnabled"] = async (
+    projectId,
+    enabled
+  ) => {
+    const project = data.projects.find((p) => p.id === projectId);
+    if (!project || !project.trackerToken) return;
+    const updated: Project = { ...project, trackerEnabled: enabled };
+    if (useSandbox || !db) {
+      mutateDemo((prev) => ({
+        ...prev,
+        projects: prev.projects.map((p) => (p.id === projectId ? updated : p)),
+      }));
+    } else {
+      await updateDoc(doc(db, "projects", projectId), { trackerEnabled: enabled });
+    }
+    await syncTracker(updated);
+    await writeAudit(
+      enabled ? "TRACKER_ENABLED" : "TRACKER_DISABLED",
+      "project",
+      projectId,
+      `${enabled ? "Enabled" : "Disabled"} client tracker link for ${getProjectDisplayCode(project)}`
+    );
+  };
+
+  const addDailyUpdate: DataContextValue["addDailyUpdate"] = async (
+    projectId,
+    note,
+    demoUrl
+  ) => {
+    const project = data.projects.find((p) => p.id === projectId);
+    if (!project || !user) return;
+    const cleanUrl = demoUrl?.trim();
+    const safeDemoUrl =
+      cleanUrl && /^https?:\/\//i.test(cleanUrl) ? cleanUrl : undefined;
+    const now = new Date().toISOString();
+    const entry: ProjectDailyUpdate = {
+      id: generateId("upd"),
+      date: now.slice(0, 10),
+      note: note.trim(),
+      ...(safeDemoUrl ? { demoUrl: safeDemoUrl } : {}),
+      authorName: user.name,
+      createdAt: now,
+    };
+    const nextUpdates = [entry, ...(project.dailyUpdates ?? [])];
+    const updated: Project = { ...project, dailyUpdates: nextUpdates };
+    if (useSandbox || !db) {
+      mutateDemo((prev) => ({
+        ...prev,
+        projects: prev.projects.map((p) => (p.id === projectId ? updated : p)),
+      }));
+    } else {
+      await updateDoc(doc(db, "projects", projectId), { dailyUpdates: nextUpdates });
+    }
+    await syncTracker(updated);
+    await writeAudit(
+      "DAILY_UPDATE_POSTED",
+      "project",
+      projectId,
+      `Posted update on ${getProjectDisplayCode(project)}: "${entry.note.slice(0, 100)}"`
+    );
+  };
+
+  const deleteDailyUpdate: DataContextValue["deleteDailyUpdate"] = async (
+    projectId,
+    updateId
+  ) => {
+    const project = data.projects.find((p) => p.id === projectId);
+    if (!project) return;
+    const nextUpdates = (project.dailyUpdates ?? []).filter((u) => u.id !== updateId);
+    const updated: Project = { ...project, dailyUpdates: nextUpdates };
+    if (useSandbox || !db) {
+      mutateDemo((prev) => ({
+        ...prev,
+        projects: prev.projects.map((p) => (p.id === projectId ? updated : p)),
+      }));
+    } else {
+      await updateDoc(doc(db, "projects", projectId), { dailyUpdates: nextUpdates });
+    }
+    await syncTracker(updated);
+    await writeAudit(
+      "DAILY_UPDATE_DELETED",
+      "project",
+      projectId,
+      `Removed a daily update from ${getProjectDisplayCode(project)}`
+    );
+  };
+
+  // Post-launch App Update / Version Releases
+  const addAppUpdate: DataContextValue["addAppUpdate"] = async (projectId, input) => {
+    const project = data.projects.find((p) => p.id === projectId);
+    if (!project || !user) return;
+    const now = new Date().toISOString();
+    const entry: AppUpdateRelease = {
+      id: generateId("rel"),
+      version: input.version.trim(),
+      title: input.title.trim(),
+      ...(input.notes?.trim() ? { notes: input.notes.trim() } : {}),
+      status: "in_progress",
+      progress: 10,
+      ...(input.targetDate ? { targetDate: input.targetDate } : {}),
+      createdAt: now,
+      createdBy: user.name,
+    };
+    const nextList = [entry, ...(project.appUpdates ?? [])];
+    const updated: Project = { ...project, appUpdates: nextList };
+    if (useSandbox || !db) {
+      mutateDemo((prev) => ({
+        ...prev,
+        projects: prev.projects.map((p) => (p.id === projectId ? updated : p)),
+      }));
+    } else {
+      await updateDoc(doc(db, "projects", projectId), { appUpdates: nextList });
+    }
+    await syncTracker(updated);
+    await writeAudit(
+      "APP_UPDATE_STARTED",
+      "project",
+      projectId,
+      `Started app update ${entry.version} on ${getProjectDisplayCode(project)}: ${entry.title}`
+    );
+  };
+
+  const updateAppUpdate: DataContextValue["updateAppUpdate"] = async (
+    projectId,
+    updateId,
+    patch
+  ) => {
+    const project = data.projects.find((p) => p.id === projectId);
+    if (!project) return;
+    const existing = (project.appUpdates ?? []).find((u) => u.id === updateId);
+    if (!existing) return;
+    const nextStatus = patch.status ?? existing.status;
+    const nextProgress =
+      nextStatus === "released"
+        ? 100
+        : typeof patch.progress === "number"
+          ? Math.min(100, Math.max(0, Math.round(patch.progress)))
+          : existing.progress;
+    const mergedRaw = {
+      ...existing,
+      ...patch,
+      status: nextStatus,
+      progress: nextProgress,
+      ...(nextStatus === "released" && !existing.releasedAt && !patch.releasedAt
+        ? { releasedAt: new Date().toISOString() }
+        : {}),
+    };
+    const merged = Object.fromEntries(
+      Object.entries(mergedRaw).filter(([, v]) => v !== undefined)
+    ) as unknown as AppUpdateRelease;
+
+    const nextList = (project.appUpdates ?? []).map((u) => (u.id === updateId ? merged : u));
+    const updated: Project = { ...project, appUpdates: nextList };
+    if (useSandbox || !db) {
+      mutateDemo((prev) => ({
+        ...prev,
+        projects: prev.projects.map((p) => (p.id === projectId ? updated : p)),
+      }));
+    } else {
+      await updateDoc(doc(db, "projects", projectId), { appUpdates: nextList });
+    }
+    await syncTracker(updated);
+    await writeAudit(
+      nextStatus === "released" ? "APP_UPDATE_RELEASED" : "APP_UPDATE_UPDATED",
+      "project",
+      projectId,
+      `${nextStatus === "released" ? "Released" : "Updated"} ${merged.version} (${nextProgress}%) on ${getProjectDisplayCode(project)}`
+    );
+  };
+
+  const deleteAppUpdate: DataContextValue["deleteAppUpdate"] = async (projectId, updateId) => {
+    const project = data.projects.find((p) => p.id === projectId);
+    if (!project) return;
+    const target = (project.appUpdates ?? []).find((u) => u.id === updateId);
+    const nextList = (project.appUpdates ?? []).filter((u) => u.id !== updateId);
+    const updated: Project = { ...project, appUpdates: nextList };
+    if (useSandbox || !db) {
+      mutateDemo((prev) => ({
+        ...prev,
+        projects: prev.projects.map((p) => (p.id === projectId ? updated : p)),
+      }));
+    } else {
+      await updateDoc(doc(db, "projects", projectId), { appUpdates: nextList });
+    }
+    await syncTracker(updated);
+    await writeAudit(
+      "APP_UPDATE_DELETED",
+      "project",
+      projectId,
+      `Deleted app update ${target?.version ?? updateId} from ${getProjectDisplayCode(project)}`
+    );
+  };
+
   // Invoices
   const addInvoice: DataContextValue["addInvoice"] = async (input) => {
     if (!user) return;
-    const payload: Omit<Invoice, "id"> = {
-      ...input,
-      createdAt: new Date().toISOString(),
-      createdBy: user.name,
-    };
+    const payload = Object.fromEntries(
+      Object.entries({
+        ...input,
+        createdAt: new Date().toISOString(),
+        createdBy: user.name,
+      }).filter(([, value]) => value !== undefined)
+    ) as Omit<Invoice, "id">;
     let id = generateId("inv");
-    if (isDemo || !db) {
+    if (useSandbox || !db) {
       mutateDemo((prev) => ({ ...prev, invoices: [{ id, ...payload }, ...prev.invoices] }));
     } else {
       const refDoc = await addDoc(collection(db, "invoices"), payload);
@@ -455,25 +980,99 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
       id,
       `Created invoice ${input.invoiceNumber} for ${input.clientName} (LKR ${input.total.toLocaleString()})`
     );
+    return id;
   };
 
   const updateInvoice: DataContextValue["updateInvoice"] = async (id, patch) => {
-    if (isDemo || !db) {
+    const cleanPatch = Object.fromEntries(
+      Object.entries(patch).filter(([, value]) => value !== undefined)
+    ) as Partial<Invoice>;
+    if (useSandbox || !db) {
       mutateDemo((prev) => ({
         ...prev,
-        invoices: prev.invoices.map((inv) => (inv.id === id ? { ...inv, ...patch } : inv)),
+        invoices: prev.invoices.map((inv) => (inv.id === id ? { ...inv, ...cleanPatch } : inv)),
       }));
     } else {
-      await updateDoc(doc(db, "invoices", id), patch);
+      await updateDoc(doc(db, "invoices", id), cleanPatch);
     }
-    await writeAudit("INVOICE_UPDATED", "invoice", id, `Updated invoice (${Object.keys(patch).join(", ")})`);
+    await writeAudit("INVOICE_UPDATED", "invoice", id, `Updated invoice (${Object.keys(cleanPatch).join(", ")})`);
   };
 
   const recordInvoicePayment = async (invoice: Invoice, paymentAmount: number) => {
     const newPaid = Math.min(invoice.total, Math.max(0, invoice.amountPaid + paymentAmount));
     const status: Invoice["status"] =
       newPaid >= invoice.total ? "paid" : newPaid > 0 ? "partial" : invoice.status;
-    await updateInvoice(invoice.id, { amountPaid: newPaid, status });
+
+    if (useSandbox || !db) {
+      let syncedProject: Project | null = null;
+      mutateDemo((prev) => {
+        const nextInvoices = prev.invoices.map((inv) =>
+          inv.id === invoice.id ? { ...inv, amountPaid: newPaid, status } : inv
+        );
+        let nextProjects = prev.projects;
+        if (invoice.projectId && invoice.invoiceType !== "plan") {
+          const totalProjectPaid = nextInvoices
+            .filter((inv) => inv.projectId === invoice.projectId && inv.invoiceType !== "plan")
+            .reduce((sum, inv) => sum + inv.amountPaid, 0);
+          nextProjects = prev.projects.map((p) => {
+            if (p.id !== invoice.projectId || p.milestones.length === 0) return p;
+            let cumulative = 0;
+            let changed = false;
+            const nextMilestones = p.milestones.map((ms) => {
+              cumulative += Math.max(0, ms.amount || 0);
+              if (totalProjectPaid >= cumulative && ms.amount > 0 && ms.status !== "paid") {
+                changed = true;
+                return { ...ms, status: "paid" as const };
+              }
+              return ms;
+            });
+            if (!changed) return p;
+            const updated: Project = { ...p, milestones: nextMilestones };
+            syncedProject = updated;
+            return updated;
+          });
+        }
+        return { ...prev, invoices: nextInvoices, projects: nextProjects };
+      });
+      if (syncedProject) {
+        await syncTracker(syncedProject);
+      }
+    } else {
+      await updateInvoice(invoice.id, { amountPaid: newPaid, status });
+      if (invoice.projectId && invoice.invoiceType !== "plan") {
+        const project = data.projects.find((p) => p.id === invoice.projectId);
+        if (project && project.milestones.length > 0) {
+          const totalProjectPaid = data.invoices.reduce(
+            (sum, inv) =>
+              sum +
+              (inv.invoiceType === "plan"
+                ? 0
+                : inv.id === invoice.id
+                  ? newPaid
+                  : inv.projectId === project.id
+                    ? inv.amountPaid
+                    : 0),
+            0
+          );
+          let cumulative = 0;
+          let changed = false;
+          const nextMilestones = project.milestones.map((ms) => {
+            cumulative += Math.max(0, ms.amount || 0);
+            if (totalProjectPaid >= cumulative && ms.amount > 0 && ms.status !== "paid") {
+              changed = true;
+              return { ...ms, status: "paid" as const };
+            }
+            return ms;
+          });
+          if (changed) {
+            const updated: Project = { ...project, milestones: nextMilestones };
+            await updateDoc(doc(db, "projects", project.id), { milestones: nextMilestones });
+            await syncTracker(updated);
+          }
+        }
+      }
+    }
+
     await writeAudit(
       "PAYMENT_RECORDED",
       "invoice",
@@ -484,7 +1083,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
 
   const deleteInvoice = async (id: string) => {
     const existing = data.invoices.find((i) => i.id === id);
-    if (isDemo || !db) {
+    if (useSandbox || !db) {
       mutateDemo((prev) => ({ ...prev, invoices: prev.invoices.filter((i) => i.id !== id) }));
     } else {
       await deleteDoc(doc(db, "invoices", id));
@@ -511,7 +1110,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
       createdAt: new Date().toISOString(),
     };
     let id = generateId("exp");
-    if (isDemo || !db) {
+    if (useSandbox || !db) {
       mutateDemo((prev) => ({ ...prev, expenses: [{ id, ...payload }, ...prev.expenses] }));
     } else {
       const refDoc = await addDoc(collection(db, "expenses"), payload);
@@ -538,7 +1137,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
       reviewedAt: new Date().toISOString(),
       reviewNote: reviewNote?.trim() || "",
     };
-    if (isDemo || !db) {
+    if (useSandbox || !db) {
       mutateDemo((prev) => ({
         ...prev,
         expenses: prev.expenses.map((e) => (e.id === expense.id ? { ...e, ...patch } : e)),
@@ -561,7 +1160,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
       reimbursedAt: reimbursed ? new Date().toISOString() : "",
       reimbursedByName: reimbursed ? user.name : "",
     };
-    if (isDemo || !db) {
+    if (useSandbox || !db) {
       mutateDemo((prev) => ({
         ...prev,
         expenses: prev.expenses.map((e) => (e.id === expense.id ? { ...e, ...patch } : e)),
@@ -579,7 +1178,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
 
   const deleteExpense = async (id: string) => {
     const existing = data.expenses.find((e) => e.id === id);
-    if (isDemo || !db) {
+    if (useSandbox || !db) {
       mutateDemo((prev) => ({ ...prev, expenses: prev.expenses.filter((e) => e.id !== id) }));
     } else {
       await deleteDoc(doc(db, "expenses", id));
@@ -603,7 +1202,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
       createdAt: new Date().toISOString(),
     };
     let id = generateId("invst");
-    if (isDemo || !db) {
+    if (useSandbox || !db) {
       mutateDemo((prev) => ({
         ...prev,
         investments: [{ id, ...payload }, ...prev.investments],
@@ -622,7 +1221,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
 
   const deleteInvestment = async (id: string) => {
     const existing = data.investments.find((i) => i.id === id);
-    if (isDemo || !db) {
+    if (useSandbox || !db) {
       mutateDemo((prev) => ({
         ...prev,
         investments: prev.investments.filter((i) => i.id !== id),
@@ -651,7 +1250,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
       createdAt: new Date().toISOString(),
     };
     let id = generateId("doc");
-    if (isDemo || !db) {
+    if (useSandbox || !db) {
       mutateDemo((prev) => ({
         ...prev,
         documents: [{ id, ...payload }, ...prev.documents],
@@ -670,7 +1269,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
 
   const deleteDocument = async (id: string) => {
     const existing = data.documents.find((d) => d.id === id);
-    if (isDemo || !db) {
+    if (useSandbox || !db) {
       mutateDemo((prev) => ({
         ...prev,
         documents: prev.documents.filter((d) => d.id !== id),
@@ -688,7 +1287,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
 
   // Team (CEO only)
   const upsertUserProfile = async (profile: UserProfile) => {
-    if (isDemo || !db) {
+    if (useSandbox || !db) {
       mutateDemo((prev) => {
         const exists = prev.users.some((u) => u.uid === profile.uid);
         return {
@@ -747,7 +1346,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
 
   const deleteUserProfile = async (uid: string) => {
     const existing = data.users.find((u) => u.uid === uid);
-    if (isDemo || !db) {
+    if (useSandbox || !db) {
       mutateDemo((prev) => ({
         ...prev,
         users: prev.users.filter((u) => u.uid !== uid),
@@ -763,6 +1362,76 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
     );
   };
 
+  // Official Company Shares (REAL Firestore — NEVER Testing Mode)
+  const upsertShare: DataContextValue["upsertShare"] = async (input, existingId) => {
+    if (!user) return;
+    const now = new Date().toISOString();
+    // Strip undefined fields because Firestore rejects undefined values on write.
+    const cleanInput = Object.fromEntries(
+      Object.entries(input).filter(([, v]) => v !== undefined)
+    ) as typeof input;
+    if (existingId) {
+      const existing = shares.find((s) => s.id === existingId);
+      const patch = { ...cleanInput, updatedBy: user.name };
+      if (isDemo || !db) {
+        const next = shares.map((s) =>
+          s.id === existingId ? { ...s, ...patch } : s
+        );
+        setShares(next);
+        saveDemoShares(next);
+      } else {
+        await updateDoc(doc(db, "shares", existingId), patch);
+      }
+      await writeAudit(
+        "SHARE_UPDATED",
+        "share",
+        existingId,
+        `Updated share allocation for ${input.holderName} (${existing?.percentage ?? 0}% → ${input.percentage}%)`
+      );
+      return;
+    }
+
+    const payload = {
+      ...cleanInput,
+      updatedBy: user.name,
+      createdAt: now,
+    };
+    let id = generateId("shr");
+    if (isDemo || !db) {
+      const next = [{ id, ...payload }, ...shares];
+      setShares(next);
+      saveDemoShares(next);
+    } else {
+      const refDoc = await addDoc(collection(db, "shares"), payload);
+      id = refDoc.id;
+    }
+    await writeAudit(
+      "SHARE_ALLOCATED",
+      "share",
+      id,
+      `Allocated ${input.percentage}% company shares to ${input.holderName}`
+    );
+  };
+
+  const deleteShare = async (id: string) => {
+    const existing = shares.find((s) => s.id === id);
+    if (isDemo || !db) {
+      const next = shares.filter((s) => s.id !== id);
+      setShares(next);
+      saveDemoShares(next);
+    } else {
+      await deleteDoc(doc(db, "shares", id));
+    }
+    await writeAudit(
+      "SHARE_REVOKED",
+      "share",
+      id,
+      existing
+        ? `Removed share allocation for ${existing.holderName} (${existing.percentage}%)`
+        : "Removed share allocation"
+    );
+  };
+
   const resetDemo = () => {
     if (!isDemo) return;
     setData(resetDemoStore());
@@ -775,6 +1444,13 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
       value={{
         ...exposedData,
         loadingData: user ? loadingData : false,
+        testingMode,
+        canUseTestingMode,
+        setTestingMode,
+        resetTestingData,
+        shares,
+        upsertShare,
+        deleteShare,
         logActivity,
         addInquiry,
         updateInquiry,
@@ -787,6 +1463,14 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
         updateProject,
         addMilestone,
         updateMilestoneStatus,
+        updateStageProgress,
+        enableProjectTracker,
+        setProjectTrackerEnabled,
+        addDailyUpdate,
+        deleteDailyUpdate,
+        addAppUpdate,
+        updateAppUpdate,
+        deleteAppUpdate,
         addInvoice,
         updateInvoice,
         recordInvoicePayment,

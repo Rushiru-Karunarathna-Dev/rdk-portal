@@ -34,6 +34,14 @@ export function todayISO(): string {
   return new Date().toISOString().slice(0, 10);
 }
 
+/** Adds days to a YYYY-MM-DD date string using UTC math to avoid timezone drift. */
+export function addDaysISO(isoDate: string, days: number): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(isoDate);
+  if (!match) return "";
+  const d = new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]) + days));
+  return d.toISOString().slice(0, 10);
+}
+
 export function generateId(prefix = "id"): string {
   return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 }

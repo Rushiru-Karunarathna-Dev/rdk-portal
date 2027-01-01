@@ -152,6 +152,24 @@ service cloud.firestore {
         );
     }
 
+    // Company Shares / Equity Registry (REAL production data — never simulated):
+    // - CEO & Directors can read shareholding records
+    // - Only CEO can allocate, update, or remove shares
+    match /shares/{docId} {
+      allow read: if isLeadership();
+      allow create, update, delete: if isCEO();
+    }
+
+    // Public Client Project Trackers (zero payment data; non-guessable random token):
+    // - Anyone with the exact active token can read ONLY that one document (get)
+    // - Listing / scraping all trackers is restricted to CEO & Directors
+    // - Only CEO & Directors can create, update, regenerate, or disable trackers
+    match /projectTrackers/{token} {
+      allow get: if resource.data.enabled == true || isLeadership();
+      allow list: if isLeadership();
+      allow create, update, delete: if isLeadership();
+    }
+
     // Audit Logs: Append-only for active users; only CEO can read; immutable (no update/delete)
     match /auditLogs/{docId} {
       allow read: if isCEO();

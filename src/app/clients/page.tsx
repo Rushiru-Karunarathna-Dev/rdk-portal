@@ -4,16 +4,19 @@ import React, { useState } from "react";
 import { Building2, Mail, MapPin, Phone, Plus, Trash2 } from "lucide-react";
 import { PortalShell } from "@/components/PortalShell";
 import { Modal } from "@/components/Modal";
+import { ExecutiveEmailModal } from "@/components/ExecutiveEmailModal";
 import { useAuth } from "@/context/AuthContext";
 import { useData } from "@/context/DataContext";
-import { hasPermission } from "@/lib/rbac";
+import { hasPermission, ROLE_LABELS } from "@/lib/rbac";
 
 function ClientsContent() {
   const { user } = useAuth();
-  const { clients, projects, addClient, deleteClient } = useData();
+  const { clients, projects, addClient, deleteClient, logActivity } = useData();
   const canEdit = hasPermission(user?.role, "manage_clients");
+  const canBroadcast = user?.role === "ceo" || user?.role === "director";
 
   const [open, setOpen] = useState(false);
+  const [openBroadcast, setOpenBroadcast] = useState(false);
   const [name, setName] = useState("");
   const [companyName, setCompanyName] = useState("");
   const [email, setEmail] = useState("");
@@ -50,15 +53,26 @@ function ClientsContent() {
             {!canEdit && " (Read-only for Accountant role)"}
           </p>
         </div>
-        {canEdit && (
-          <button
-            type="button"
-            onClick={() => setOpen(true)}
-            className="inline-flex items-center gap-2 rounded-xl bg-cyan-500 px-4 py-2.5 text-sm font-semibold text-slate-950 transition hover:bg-cyan-400"
-          >
-            <Plus className="h-4 w-4" /> Add Client
-          </button>
-        )}
+        <div className="flex flex-wrap items-center gap-2">
+          {canBroadcast && (
+            <button
+              type="button"
+              onClick={() => setOpenBroadcast(true)}
+              className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-sky-500/40 bg-sky-500/15 px-4 py-2.5 text-sm font-semibold text-sky-200 transition hover:bg-sky-500/25"
+            >
+              <Mail className="h-4 w-4" /> Email Clients
+            </button>
+          )}
+          {canEdit && (
+            <button
+              type="button"
+              onClick={() => setOpen(true)}
+              className="inline-flex items-center gap-2 rounded-xl bg-cyan-500 px-4 py-2.5 text-sm font-semibold text-slate-950 transition hover:bg-cyan-400"
+            >
+              <Plus className="h-4 w-4" /> Add Client
+            </button>
+          )}
+        </div>
       </div>
 
       {clients.length === 0 ? (
@@ -206,6 +220,39 @@ function ClientsContent() {
           </div>
         </form>
       </Modal>
+
+      {/* Bulk Client Broadcast Email (CEO & Directors ONLY) */}
+      {openBroadcast && canBroadcast && (
+        <ExecutiveEmailModal
+          key={`clients-broadcast-${clients.length}`}
+          open
+          onClose={() => setOpenBroadcast(false)}
+          title="Email All Clients (Bulk Broadcast)"
+          subtitle="CEO & Directors only · Sent privately via BCC so clients never see each other's emails."
+          mode="bulk"
+          recipients={clients.map((c) => ({
+            id: c.id,
+            name: c.companyName || c.name,
+            email: c.email,
+          }))}
+          defaultGreeting="Dear Valued Client,"
+          defaultSubject=""
+          defaultBody=""
+          senderName={user?.name ?? "RDK Software"}
+          senderRole={
+            user?.role && user.role !== "pending" ? ROLE_LABELS[user.role] : "Leadership"
+          }
+          senderEmail={user?.email}
+          onSent={(count) =>
+            void logActivity(
+              "CLIENT_BROADCAST_EMAIL_SENT",
+              "client",
+              "broadcast",
+              `Sent bulk email to ${count} client(s)`
+            )
+          }
+        />
+      )}
     </div>
   );
 }

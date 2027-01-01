@@ -8,6 +8,7 @@ export const COMPANY_INFO = {
   phone: "091 492 3812",
   phoneIntl: "+94 91 492 3812",
   email: "info.rdksoftware@gmail.com",
+  notificationsEmail: "notifications.rdksoftware@gmail.com",
   ceoEmail: "rushiru.karunarathna.dev@gmail.com",
   googleSheetUrl:
     "https://docs.google.com/spreadsheets/d/1uevanvJ2z782r5fZR5lq-RR8_Z-Wm8qqDzKSNUA6AdM/edit",
@@ -15,6 +16,7 @@ export const COMPANY_INFO = {
     "https://drive.google.com/file/d/1pnOt3MirRIk5pqTNlasQHCdBjvuWO0Zu/view?usp=sharing",
   websiteUrl: "https://rdksoftware.com",
   pricingUrl: "https://rdksoftware.com/pricing",
+  portalUrl: "https://rdk-portal.vercel.app",
   launchDate: "2027-01-01",
   currency: "LKR",
   ceoApprovalThreshold: 100000, // Expenses >= LKR 100,000 require CEO approval
@@ -49,6 +51,8 @@ export type Permission =
   | "view_investments"
   | "manage_investments"
   | "view_documents"
+  | "view_shares"
+  | "manage_shares"
   | "view_reports"
   | "manage_team"
   | "view_audit";
@@ -69,6 +73,8 @@ const ROLE_PERMISSIONS: Record<UserRole, Permission[]> = {
     "view_investments",
     "manage_investments",
     "view_documents",
+    "view_shares",
+    "manage_shares",
     "view_reports",
     "manage_team",
     "view_audit",
@@ -86,6 +92,7 @@ const ROLE_PERMISSIONS: Record<UserRole, Permission[]> = {
     "approve_expenses",
     "view_investments",
     "view_documents",
+    "view_shares",
     "view_reports",
   ],
   accountant: [

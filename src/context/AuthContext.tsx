@@ -15,6 +15,7 @@ import {
   loadDemoData,
 } from "@/lib/demo-store";
 import { COMPANY_INFO } from "@/lib/rbac";
+import { clearTestingSession } from "@/lib/testing-mode";
 import type { UserProfile } from "@/lib/types";
 
 const DEMO_SESSION_KEY = "rdk_portal_demo_uid_v4";
@@ -198,6 +199,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const signOut = async () => {
     setError(null);
+    clearTestingSession();
     if (isFirebaseConfigured && auth) {
       await firebaseSignOut(auth);
     } else if (typeof window !== "undefined") {

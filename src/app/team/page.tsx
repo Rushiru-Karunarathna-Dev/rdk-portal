@@ -1,10 +1,11 @@
 "use client";
 
 import React, { useState } from "react";
-import { CheckCircle2, Clock, Edit3, Shield, Trash2, XCircle } from "lucide-react";
+import { CheckCircle2, Clock, Edit3, Mail, Shield, Trash2, XCircle } from "lucide-react";
 import { PortalShell } from "@/components/PortalShell";
 import { Modal } from "@/components/Modal";
 import { StatusBadge } from "@/components/StatusBadge";
+import { ExecutiveEmailModal } from "@/components/ExecutiveEmailModal";
 import { useAuth } from "@/context/AuthContext";
 import { useData } from "@/context/DataContext";
 import { formatDateTime } from "@/lib/format";
@@ -76,9 +77,11 @@ function PendingRequestCard({
 
 function TeamContent() {
   const { user: currentUser } = useAuth();
-  const { users, approveUser, rejectUser, upsertUserProfile, deleteUserProfile } = useData();
+  const { users, approveUser, rejectUser, upsertUserProfile, deleteUserProfile, logActivity } = useData();
+  const isCeo = currentUser?.role === "ceo";
 
   const [editing, setEditing] = useState<UserProfile | null>(null);
+  const [openTeamEmail, setOpenTeamEmail] = useState(false);
   const [name, setName] = useState("");
   const [title, setTitle] = useState("");
   const [role, setRole] = useState<UserRole>("director");
@@ -112,12 +115,23 @@ function TeamContent() {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold text-white">Team &amp; Access Approvals</h1>
-        <p className="mt-1 text-sm text-slate-400">
-          When a Director or Accountant signs in with Google, their request appears here. Assign
-          their role and click Approve.
-        </p>
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-bold text-white">Team &amp; Access Approvals</h1>
+          <p className="mt-1 text-sm text-slate-400">
+            When a Director or Accountant signs in with Google, their request appears here. Assign
+            their role and click Approve.
+          </p>
+        </div>
+        {isCeo && (
+          <button
+            type="button"
+            onClick={() => setOpenTeamEmail(true)}
+            className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-sky-500/40 bg-sky-500/15 px-4 py-2.5 text-sm font-semibold text-sky-200 transition hover:bg-sky-500/25"
+          >
+            <Mail className="h-4 w-4" /> Email Team
+          </button>
+        )}
       </div>
 
       {/* Pending requests */}
@@ -393,6 +407,37 @@ function TeamContent() {
           </div>
         </form>
       </Modal>
+
+      {/* CEO-Only Internal Team Email Modal */}
+      {openTeamEmail && isCeo && (
+        <ExecutiveEmailModal
+          key={`team-email-${approvedUsers.length}`}
+          open
+          onClose={() => setOpenTeamEmail(false)}
+          title="Email Internal Team (CEO Only)"
+          subtitle="Send announcements or updates to RDK Software team members with the leadership footer."
+          mode="bulk"
+          recipients={approvedUsers.map((u) => ({
+            id: u.uid,
+            name: `${u.name} (${u.role === "pending" ? "Pending" : ROLE_LABELS[u.role]})`,
+            email: u.email,
+          }))}
+          defaultGreeting="Dear Team,"
+          defaultSubject=""
+          defaultBody=""
+          senderName={currentUser?.name ?? "Rushiru Karunarathna"}
+          senderRole="Chief Executive Officer (CEO)"
+          senderEmail={currentUser?.email}
+          onSent={(count) =>
+            void logActivity(
+              "TEAM_EMAIL_SENT",
+              "user",
+              "team-broadcast",
+              `CEO sent internal email to ${count} team member(s)`
+            )
+          }
+        />
+      )}
     </div>
   );
 }

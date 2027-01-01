@@ -46,6 +46,7 @@ export type ProjectStage =
   | "discovery"
   | "prototyping"
   | "development"
+  | "testing"
   | "handover"
   | "completed";
 
@@ -59,18 +60,123 @@ export interface Milestone {
   status: MilestoneStatus;
 }
 
+export interface ProjectDailyUpdate {
+  id: string;
+  date: string; // YYYY-MM-DD or ISO timestamp
+  note: string;
+  demoUrl?: string;
+  authorName?: string;
+  createdAt: string;
+}
+
+export type AppUpdateStatus = "planned" | "in_progress" | "testing" | "released";
+
+export interface AppUpdateRelease {
+  id: string;
+  version: string; // e.g. "v1.1.0"
+  title: string;
+  notes?: string;
+  status: AppUpdateStatus;
+  progress: number; // 0-100
+  targetDate?: string;
+  releasedAt?: string;
+  completionEmailSentAt?: string;
+  completionEmailTo?: string;
+  createdAt: string;
+  createdBy?: string;
+}
+
+export type TrackableStage = Exclude<ProjectStage, "completed">;
+
+export type StageProgressMap = Record<TrackableStage, number>;
+
+export type PackageType = "web" | "mobile" | "ai" | "custom";
+
+export type HostingPlanId =
+  | "none"
+  | "managed_monthly"
+  | "managed_yearly"
+  | "self_hosted"
+  | "self_hosted_maint_monthly"
+  | "self_hosted_maint_yearly";
+
 export interface Project {
   id: string;
+  /** Human-readable unique ID used internally & on client header (e.g. RDK-2027-001) */
+  projectCode?: string;
   name: string;
+  description?: string;
   clientId: string;
   clientName: string;
   stage: ProjectStage;
+  /** Per-stage completion 0-100 across the 5 stages */
+  stageProgress?: Partial<StageProgressMap>;
+  /** Pricing selections aligned with rdksoftware.com/pricing */
+  packageType?: PackageType;
+  hostingPlan?: HostingPlanId;
+  selfHostingFee?: number;
+  maintenanceFee?: number;
+  paymentPlan?: "40_30_30" | "custom" | "free";
+  /** True when the project is provided free (e.g. family member / friend / internal) */
+  isFree?: boolean;
+  freeReason?: string;
+  /** Recurring hosting/maintenance plan billing state (managed strictly in Invoices) */
+  planStartDate?: string;
+  planNextDueDate?: string;
+  planLastPaidDate?: string;
+  planPaymentsCount?: number;
+  planTotalPaid?: number;
   totalBudget: number;
   startDate: string;
   targetLaunchDate?: string;
+  /** Internal GitHub repository URL — visible strictly to CEO & Directors (never on client tracker) */
+  githubUrl?: string;
   demoNotes?: string;
   milestones: Milestone[];
+  /** Opaque random token for public client URL (/track/[token]) */
+  trackerToken?: string;
+  trackerEnabled?: boolean;
+  /** Optional manual override (0-100); undefined = auto calculated */
+  progressOverride?: number;
+  dailyUpdates?: ProjectDailyUpdate[];
+  /** Post-launch app update / version releases (v1.1, v1.2, bug fixes, etc.) */
+  appUpdates?: AppUpdateRelease[];
+  /** Tracks last client email notification sent via portal */
+  lastEmailSentAt?: string;
+  lastEmailTo?: string;
+  /** Tracks last Project Completed email sent */
+  lastCompletionEmailSentAt?: string;
+  lastCompletionEmailTo?: string;
   createdAt: string;
+}
+
+/** Public client-safe projection stored at projectTrackers/{token}. Never includes payment data. */
+export interface ProjectTrackerMilestone {
+  id: string;
+  title: string;
+  dueDate: string;
+  status: "pending" | "in_progress" | "completed";
+}
+
+export interface ProjectTracker {
+  projectCode: string;
+  name: string;
+  clientName: string;
+  description: string;
+  stage: ProjectStage;
+  /** Overall completion across all 5 stages (0-100) */
+  progressPercent: number;
+  /** Active stage completion (0-100) */
+  currentStageProgress?: number;
+  /** Per-stage completion map (0-100 each) */
+  stageProgress?: StageProgressMap;
+  startDate: string;
+  targetLaunchDate?: string;
+  milestones: ProjectTrackerMilestone[];
+  dailyUpdates: ProjectDailyUpdate[];
+  appUpdates?: AppUpdateRelease[];
+  enabled: boolean;
+  updatedAt: string;
 }
 
 export type InvoiceStatus = "draft" | "sent" | "partial" | "paid" | "overdue";
@@ -88,6 +194,8 @@ export interface Invoice {
   clientName: string;
   projectId?: string;
   projectName?: string;
+  /** Distinguishes development budget invoices ("project") from recurring hosting/maintenance ("plan") */
+  invoiceType?: "project" | "plan";
   items: InvoiceItem[];
   subtotal: number;
   tax: number;
@@ -97,6 +205,8 @@ export interface Invoice {
   dueDate: string;
   status: InvoiceStatus;
   notes?: string;
+  lastEmailSentAt?: string;
+  lastEmailTo?: string;
   createdAt: string;
   createdBy: string;
 }
@@ -184,6 +294,23 @@ export interface SharedDocument {
   createdAt: string;
 }
 
+export interface ShareAllocation {
+  id: string;
+  holderUid?: string;
+  holderName: string;
+  holderEmail?: string;
+  holderRole: "ceo" | "director" | "investor" | "other";
+  /** Percentage of company equity (e.g. 51, 24.5) */
+  percentage: number;
+  /** Optional number of ordinary shares */
+  shareCount?: number;
+  certificateNo?: string;
+  effectiveDate: string;
+  notes?: string;
+  updatedBy: string;
+  createdAt: string;
+}
+
 export interface AuditLog {
   id: string;
   action: string;
@@ -199,7 +326,8 @@ export interface AuditLog {
     | "auth"
     | "settings"
     | "report"
-    | "navigation";
+    | "navigation"
+    | "share";
   entityId: string;
   details: string;
   actorUid: string;

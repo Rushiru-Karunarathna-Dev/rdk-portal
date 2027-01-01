@@ -11,6 +11,7 @@ const STYLES: Record<string, string> = {
   discovery: "bg-sky-500/15 text-sky-300 border-sky-500/30",
   prototyping: "bg-violet-500/15 text-violet-300 border-violet-500/30",
   development: "bg-cyan-500/15 text-cyan-300 border-cyan-500/30",
+  testing: "bg-indigo-500/15 text-indigo-300 border-indigo-500/30",
   handover: "bg-amber-500/15 text-amber-300 border-amber-500/30",
   completed: "bg-emerald-500/15 text-emerald-300 border-emerald-500/30",
   // Milestone / Expense / Invoice
@@ -36,6 +37,7 @@ const STYLES: Record<string, string> = {
 
 const LABELS: Record<string, string> = {
   in_progress: "In Progress",
+  testing: "Testing & QA",
   handover: "Launch & Handover",
   company: "Company Paid",
   personal: "Out-of-Pocket",

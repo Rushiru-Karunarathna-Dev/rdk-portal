@@ -29,7 +29,7 @@ function AuditContent() {
   const [entity, setEntity] = useState("all");
   const [actorFilter, setActorFilter] = useState("all");
   const [range, setRange] = useState<"all" | "today" | "7d" | "30d">("all");
-  const [hideViews, setHideViews] = useState(false);
+  const [hideViews, setHideViews] = useState(true);
 
   const actorOptions = useMemo(() => {
     const map = new Map<string, { uid: string; name: string }>();
@@ -46,21 +46,24 @@ function AuditContent() {
 
   const today = todayISO();
   const stats = useMemo(() => {
+    let total = 0;
     let todayCount = 0;
     let deletesCount = 0;
     const activeActors = new Set<string>();
     for (const log of auditLogs) {
+      if (hideViews && log.action === "PAGE_VIEWED") continue;
+      total++;
       if (log.createdAt.startsWith(today)) todayCount++;
       if (/(DELETE|REJECT|FAILED)/.test(log.action)) deletesCount++;
       activeActors.add(log.actorUid);
     }
     return {
-      total: auditLogs.length,
+      total,
       todayCount,
       activeUsers: activeActors.size,
       deletesCount,
     };
-  }, [auditLogs, today]);
+  }, [auditLogs, hideViews, today]);
 
   const filtered = auditLogs.filter((log) => {
     if (entity !== "all" && log.entity !== entity) return false;
@@ -105,7 +108,7 @@ function AuditContent() {
         <div>
           <h1 className="text-2xl font-bold text-white">Audit Log</h1>
           <p className="mt-1 text-sm text-slate-400">
-            Full immutable activity trail — logins, page views, edits, deletes, exports, syncs &amp; links (CEO only).
+            Full immutable activity trail — logins, adds, updates, deletes, exports, syncs &amp; links (CEO only).
           </p>
         </div>
         <button
@@ -172,6 +175,7 @@ function AuditContent() {
           <option value="invoice">Invoice</option>
           <option value="expense">Expense</option>
           <option value="investment">Investment</option>
+          <option value="share">Company Shares</option>
           <option value="document">Document</option>
           <option value="report">Reports &amp; Exports</option>
           <option value="settings">Settings</option>
@@ -195,7 +199,7 @@ function AuditContent() {
             onChange={(e) => setHideViews(e.target.checked)}
             className="accent-cyan-400"
           />
-          Hide page views
+          Hide old page views
         </label>
       </div>
 
