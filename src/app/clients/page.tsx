@@ -7,12 +7,12 @@ import { Modal } from "@/components/Modal";
 import { ExecutiveEmailModal } from "@/components/ExecutiveEmailModal";
 import { useAuth } from "@/context/AuthContext";
 import { useData } from "@/context/DataContext";
-import { hasPermission, ROLE_LABELS } from "@/lib/rbac";
+import { ROLE_LABELS } from "@/lib/rbac";
 
 function ClientsContent() {
   const { user } = useAuth();
-  const { clients, projects, addClient, deleteClient, logActivity } = useData();
-  const canEdit = hasPermission(user?.role, "manage_clients");
+  const { clients, projects, addClient, deleteClient, logActivity, can } = useData();
+  const canEdit = can("manage_clients");
   const canBroadcast = user?.role === "ceo" || user?.role === "director";
 
   const [open, setOpen] = useState(false);

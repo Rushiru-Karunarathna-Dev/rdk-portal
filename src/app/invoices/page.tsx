@@ -43,7 +43,7 @@ import {
   HOSTING_PLANS,
   PAYMENT_SPLIT_STEPS,
 } from "@/lib/pricing";
-import { COMPANY_INFO, hasPermission } from "@/lib/rbac";
+import { COMPANY_INFO } from "@/lib/rbac";
 import { getProjectDisplayCode, getTrackerUrl } from "@/lib/tracker";
 import type { HostingPlanId, Invoice, InvoiceItem, InvoiceStatus, Project } from "@/lib/types";
 
@@ -100,8 +100,9 @@ function InvoicesContent() {
     recordInvoicePayment,
     deleteInvoice,
     logActivity,
+    can,
   } = useData();
-  const canEdit = hasPermission(user?.role, "manage_invoices");
+  const canEdit = can("manage_invoices");
 
   const [openCreate, setOpenCreate] = useState(false);
   const [previewInvoice, setPreviewInvoice] = useState<Invoice | null>(null);

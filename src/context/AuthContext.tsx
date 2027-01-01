@@ -16,13 +16,20 @@ import {
 } from "@/lib/demo-store";
 import { COMPANY_INFO } from "@/lib/rbac";
 import { clearTestingSession } from "@/lib/testing-mode";
-import type { UserProfile } from "@/lib/types";
+import type { UserProfile, UserRole } from "@/lib/types";
 
 const DEMO_SESSION_KEY = "rdk_portal_demo_uid_v4";
 
 interface AuthContextValue {
-  /** Approved & active portal user (null while pending, rejected, deactivated, or signed out) */
+  /** Approved & active portal user (role reflects previewRole when CEO is previewing another role) */
   user: UserProfile | null;
+  /** True authenticated role before any CEO preview switch */
+  realRole: UserRole | "pending" | null;
+  /** Active preview role when CEO views as Director or Accountant (null = own CEO view) */
+  previewRole: "director" | "accountant" | null;
+  /** Strictly true only when the real signed-in user is CEO */
+  canSwitchView: boolean;
+  setPreviewRole: (role: "ceo" | "director" | "accountant" | null) => void;
   /** Signed-in profile when waiting for CEO approval, rejected, or deactivated */
   pendingProfile: UserProfile | null;
   loading: boolean;
@@ -45,6 +52,7 @@ function isApprovedActive(p: UserProfile | null): p is UserProfile {
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [profile, setProfile] = useState<UserProfile | null>(null);
+  const [previewRole, setPreviewRoleState] = useState<"director" | "accountant" | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -199,6 +207,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const signOut = async () => {
     setError(null);
+    setPreviewRoleState(null);
     clearTestingSession();
     if (isFirebaseConfigured && auth) {
       await firebaseSignOut(auth);
@@ -208,13 +217,40 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setProfile(null);
   };
 
-  const user = isApprovedActive(profile) ? profile : null;
+  const baseUser = isApprovedActive(profile) ? profile : null;
+  const realRole = baseUser ? baseUser.role : null;
+  const canSwitchView = realRole === "ceo";
+  const activePreview = canSwitchView ? previewRole : null;
+  const user: UserProfile | null =
+    baseUser && activePreview
+      ? {
+          ...baseUser,
+          role: activePreview,
+          title:
+            activePreview === "director"
+              ? "Director (CEO Preview)"
+              : "Accountant (CEO Preview)",
+        }
+      : baseUser;
   const pendingProfile = profile && !isApprovedActive(profile) ? profile : null;
+
+  const setPreviewRole = (role: "ceo" | "director" | "accountant" | null) => {
+    if (!canSwitchView) return;
+    if (!role || role === "ceo") {
+      setPreviewRoleState(null);
+    } else {
+      setPreviewRoleState(role);
+    }
+  };
 
   return (
     <AuthContext.Provider
       value={{
         user,
+        realRole,
+        previewRole: activePreview,
+        canSwitchView,
+        setPreviewRole,
         pendingProfile,
         loading,
         isDemo: !isFirebaseConfigured,

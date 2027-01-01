@@ -50,7 +50,6 @@ import {
   HOSTING_PLANS,
   PAYMENT_SPLIT_STEPS,
 } from "@/lib/pricing";
-import { hasPermission } from "@/lib/rbac";
 import {
   computeOverallFromStages,
   getCurrentStageProgress,
@@ -93,10 +92,11 @@ function ProjectWorkspaceInner() {
     updateAppUpdate,
     deleteAppUpdate,
     logActivity,
+    can,
   } = useData();
 
-  const canEdit = hasPermission(user?.role, "manage_projects");
-  const canInvoice = hasPermission(user?.role, "manage_invoices");
+  const canEdit = can("manage_projects");
+  const canInvoice = can("manage_invoices");
   const canViewGithub = user?.role === "ceo" || user?.role === "director";
 
   const project: Project | null = useMemo(

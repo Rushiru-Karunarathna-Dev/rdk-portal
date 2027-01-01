@@ -24,7 +24,7 @@ import { StatusBadge } from "@/components/StatusBadge";
 import { useAuth } from "@/context/AuthContext";
 import { useData } from "@/context/DataContext";
 import { addDaysISO, formatDate, formatDateTime, formatLKR, todayISO } from "@/lib/format";
-import { COMPANY_INFO, hasPermission } from "@/lib/rbac";
+import { COMPANY_INFO } from "@/lib/rbac";
 import {
   computeProgressPercent,
   generateTrackerToken,
@@ -85,9 +85,10 @@ function ProjectsContent() {
     addDailyUpdate,
     deleteDailyUpdate,
     logActivity,
+    can,
   } = useData();
-  const canEdit = hasPermission(user?.role, "manage_projects");
-  const canInvoice = hasPermission(user?.role, "manage_invoices");
+  const canEdit = can("manage_projects");
+  const canInvoice = can("manage_invoices");
   const canViewGithub = user?.role === "ceo" || user?.role === "director";
 
   const [search, setSearch] = useState("");

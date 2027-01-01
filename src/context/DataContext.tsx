@@ -20,7 +20,7 @@ import {
   type PortalData,
 } from "@/lib/demo-store";
 import { generateId } from "@/lib/format";
-import { hasPermission } from "@/lib/rbac";
+import { hasPermission, type Permission } from "@/lib/rbac";
 import {
   buildTrackerPayload,
   deleteDemoTracker,
@@ -80,6 +80,11 @@ interface DataContextValue extends PortalData {
   canUseTestingMode: boolean;
   setTestingMode: (enabled: boolean) => void;
   resetTestingData: () => void;
+  /** CEO-controlled switch granting all Directors full portal access (OFF by default) */
+  directorFullAccess: boolean;
+  setDirectorFullAccess: (enabled: boolean) => Promise<void>;
+  /** Role + directorFullAccess-aware permission checker */
+  can: (permission: Permission) => boolean;
   /** Official Company Shares / Equity Registry (NEVER simulated in Testing Mode) */
   shares: ShareAllocation[];
   upsertShare: (
@@ -188,6 +193,7 @@ interface DataContextValue extends PortalData {
 const DataContext = createContext<DataContextValue | undefined>(undefined);
 
 const DEMO_SHARES_KEY = "rdk_portal_demo_shares_v1";
+const DEMO_DIRECTOR_ACCESS_KEY = "rdk_portal_director_full_access_v1";
 
 function loadDemoShares(): ShareAllocation[] {
   if (typeof window === "undefined") return [];
@@ -214,6 +220,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
   const [shares, setShares] = useState<ShareAllocation[]>([]);
   const [loadingData, setLoadingData] = useState(true);
   const [testingFlag, setTestingFlag] = useState(false);
+  const [directorFullAccess, setDirectorFullAccessState] = useState(false);
 
   const canUseTestingMode = Boolean(
     user && (user.role === "ceo" || user.role === "director")
@@ -455,17 +462,77 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
     subscribeCol("investments");
     subscribeCol("documents");
 
-    if (hasPermission(user.role, "manage_inquiries")) {
+    if (hasPermission(user.role, "manage_inquiries", directorFullAccess)) {
       subscribeCol("inquiries");
     }
-    if (hasPermission(user.role, "view_audit")) {
+    if (hasPermission(user.role, "view_audit", directorFullAccess)) {
       subscribeCol("auditLogs");
     }
 
     return () => {
       unsubs.forEach((u) => u());
     };
-  }, [isDemo, testingMode, user]);
+  }, [directorFullAccess, isDemo, testingMode, user]);
+
+  // Live subscription to CEO-controlled Director Full Access flag (settings/permissions).
+  useEffect(() => {
+    if (!user) return;
+    if (isDemo || !db) {
+      queueMicrotask(() => {
+        try {
+          setDirectorFullAccessState(
+            window.localStorage.getItem(DEMO_DIRECTOR_ACCESS_KEY) === "1"
+          );
+        } catch {
+          setDirectorFullAccessState(false);
+        }
+      });
+      return;
+    }
+    const unsub = onSnapshot(
+      doc(db, "settings", "permissions"),
+      (snap) => {
+        const d = snap.data() as { directorFullAccess?: boolean } | undefined;
+        setDirectorFullAccessState(Boolean(d?.directorFullAccess));
+      },
+      () => {
+        setDirectorFullAccessState(false);
+      }
+    );
+    return () => unsub();
+  }, [isDemo, user]);
+
+  const setDirectorFullAccess = useCallback(
+    async (enabled: boolean) => {
+      if (!user || user.role !== "ceo") return;
+      setDirectorFullAccessState(enabled);
+      if (isDemo || !db) {
+        try {
+          window.localStorage.setItem(DEMO_DIRECTOR_ACCESS_KEY, enabled ? "1" : "0");
+        } catch {
+          // ignore
+        }
+      } else {
+        await setDoc(
+          doc(db, "settings", "permissions"),
+          { directorFullAccess: enabled, updatedAt: new Date().toISOString(), updatedBy: user.name },
+          { merge: true }
+        );
+      }
+      await writeAudit(
+        enabled ? "DIRECTOR_FULL_ACCESS_ENABLED" : "DIRECTOR_FULL_ACCESS_DISABLED",
+        "settings",
+        "permissions",
+        `CEO ${enabled ? "granted" : "revoked"} full access for Directors`
+      );
+    },
+    [isDemo, user, writeAudit]
+  );
+
+  const can = useCallback(
+    (permission: Permission) => hasPermission(user?.role, permission, directorFullAccess),
+    [directorFullAccess, user?.role]
+  );
 
   // Inquiries
   const addInquiry: DataContextValue["addInquiry"] = async (input) => {
@@ -1448,6 +1515,9 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
         canUseTestingMode,
         setTestingMode,
         resetTestingData,
+        directorFullAccess,
+        setDirectorFullAccess,
+        can,
         shares,
         upsertShare,
         deleteShare,

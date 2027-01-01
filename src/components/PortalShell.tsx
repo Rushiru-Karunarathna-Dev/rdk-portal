@@ -35,7 +35,6 @@ import { useData } from "@/context/DataContext";
 import { db } from "@/lib/firebase";
 import {
   COMPANY_INFO,
-  hasPermission,
   ROLE_BADGE_STYLES,
   ROLE_LABELS,
   type Permission,
@@ -72,7 +71,16 @@ export function PortalShell({
   children: React.ReactNode;
   requiredPermission?: Permission;
 }) {
-  const { user, loading, isDemo, signInDemo, signOut } = useAuth();
+  const {
+    user,
+    loading,
+    isDemo,
+    signInDemo,
+    signOut,
+    canSwitchView,
+    previewRole,
+    setPreviewRole,
+  } = useAuth();
   const {
     users,
     resetDemo,
@@ -81,6 +89,7 @@ export function PortalShell({
     canUseTestingMode,
     setTestingMode,
     resetTestingData,
+    can,
   } = useData();
   const pathname = usePathname();
   const router = useRouter();
@@ -134,11 +143,11 @@ export function PortalShell({
     );
   }
 
-  const allowedNav = NAV_ITEMS.filter((item) => hasPermission(user.role, item.permission));
+  const allowedNav = NAV_ITEMS.filter((item) => can(item.permission));
   const pendingAccessCount = users.filter((u) => u.status === "pending").length;
   const approvedUsers = users.filter((u) => u.status === "approved" && u.active);
   const unauthorized =
-    requiredPermission && !hasPermission(user.role, requiredPermission);
+    requiredPermission && !can(requiredPermission);
 
   const sidebarContent = (
     <div className="flex h-full flex-col">
@@ -323,6 +332,40 @@ export function PortalShell({
             </span>
           </div>
           <p className="mt-0.5 truncate text-xs text-slate-400">{user.title}</p>
+          {canSwitchView && (
+            <div className="mt-3 border-t border-slate-800 pt-2.5">
+              <label className="mb-1.5 block text-[10px] font-semibold tracking-wider text-cyan-300/90 uppercase">
+                CEO View As
+              </label>
+              <div className="grid grid-cols-3 gap-1">
+                {(
+                  [
+                    ["ceo", "CEO"],
+                    ["director", "Director"],
+                    ["accountant", "Accountant"],
+                  ] as const
+                ).map(([roleKey, label]) => {
+                  const active = (previewRole ?? "ceo") === roleKey;
+                  return (
+                    <button
+                      key={roleKey}
+                      type="button"
+                      onClick={() => setPreviewRole(roleKey)}
+                      className={`cursor-pointer rounded-lg border px-1.5 py-1 text-[10px] font-bold transition ${
+                        active
+                          ? roleKey === "ceo"
+                            ? "border-cyan-400 bg-cyan-500/20 text-cyan-200"
+                            : "border-fuchsia-400 bg-fuchsia-500/20 text-fuchsia-200"
+                          : "border-slate-700 bg-[#0b162c] text-slate-400 hover:border-slate-500 hover:text-white"
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
           {isDemo && approvedUsers.length > 1 && (
             <div className="mt-3 border-t border-slate-800 pt-2.5">
               <label className="mb-1 block text-[10px] font-semibold tracking-wider text-amber-300/90 uppercase">
@@ -416,6 +459,26 @@ export function PortalShell({
             {ROLE_LABELS[user.role]}
           </span>
         </header>
+
+        {/* CEO Role Preview Banner */}
+        {canSwitchView && previewRole && (
+          <div className="no-print flex flex-wrap items-center justify-between gap-3 border-b border-fuchsia-400/40 bg-fuchsia-500/15 px-4 py-2 text-xs text-fuchsia-100 sm:px-8">
+            <p>
+              <strong className="font-bold text-fuchsia-200">
+                CEO Preview Mode:
+              </strong>{" "}
+              You are viewing the portal as{" "}
+              <strong className="capitalize text-white">{previewRole}</strong>.
+            </p>
+            <button
+              type="button"
+              onClick={() => setPreviewRole("ceo")}
+              className="inline-flex cursor-pointer items-center gap-1 rounded-lg bg-fuchsia-400 px-3 py-1 text-[11px] font-bold text-slate-950 transition hover:bg-fuchsia-300"
+            >
+              Back to CEO View
+            </button>
+          </div>
+        )}
 
         {/* Testing Mode Banner (CEO & Directors only) */}
         {testingMode && (

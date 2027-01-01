@@ -27,12 +27,21 @@ service cloud.firestore {
       return isActiveUser() && userDoc().role == role;
     }
 
+    function hasDirectorFullAccess() {
+      return exists(/databases/$(database)/documents/settings/permissions)
+        && get(/databases/$(database)/documents/settings/permissions).data.directorFullAccess == true;
+    }
+
     function isCEO() {
       return hasRole('ceo') || isBootstrapCEO();
     }
 
     function isDirector() {
       return hasRole('director');
+    }
+
+    function isPrivileged() {
+      return isCEO() || (isDirector() && hasDirectorFullAccess());
     }
 
     function isAccountant() {
@@ -70,7 +79,7 @@ service cloud.firestore {
           && request.resource.data.email == request.auth.token.email
         );
 
-      allow update, delete: if isCEO();
+      allow update, delete: if isPrivileged();
     }
 
     // Inquiries / Leads: CEO & Directors only
@@ -90,10 +99,10 @@ service cloud.firestore {
       allow write: if isLeadership();
     }
 
-    // Invoices: All active users can read; CEO & Accountant can write
+    // Invoices: All active users can read; CEO, Accountant, or Full-Access Director can write
     match /invoices/{docId} {
       allow read: if isActiveUser();
-      allow write: if isCEO() || isAccountant();
+      allow write: if isPrivileged() || isAccountant();
     }
 
     // Expenses:
@@ -122,10 +131,10 @@ service cloud.firestore {
       allow delete: if isCEO();
     }
 
-    // Investments / Capital Injections: All active users can read; CEO & Accountant can write
+    // Investments / Capital Injections: All active users can read; CEO, Accountant, or Full-Access Director can write
     match /investments/{docId} {
       allow read: if isActiveUser();
-      allow write: if isCEO() || isAccountant();
+      allow write: if isPrivileged() || isAccountant();
     }
 
     // Shared Google Docs & Sheets Library:
@@ -154,10 +163,10 @@ service cloud.firestore {
 
     // Company Shares / Equity Registry (REAL production data — never simulated):
     // - CEO & Directors can read shareholding records
-    // - Only CEO can allocate, update, or remove shares
+    // - CEO (or Director when Director Full Access is enabled) can allocate, update, or remove shares
     match /shares/{docId} {
       allow read: if isLeadership();
-      allow create, update, delete: if isCEO();
+      allow create, update, delete: if isPrivileged();
     }
 
     // Public Client Project Trackers (zero payment data; non-guessable random token):
@@ -170,9 +179,9 @@ service cloud.firestore {
       allow create, update, delete: if isLeadership();
     }
 
-    // Audit Logs: Append-only for active users; only CEO can read; immutable (no update/delete)
+    // Audit Logs: Append-only for active users; CEO (or Full-Access Director) can read; immutable
     match /auditLogs/{docId} {
-      allow read: if isCEO();
+      allow read: if isPrivileged();
       allow create: if isActiveUser();
       allow update, delete: if false;
     }

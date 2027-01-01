@@ -8,7 +8,7 @@ import { ExecutiveEmailModal } from "@/components/ExecutiveEmailModal";
 import { useAuth } from "@/context/AuthContext";
 import { useData } from "@/context/DataContext";
 import { formatDate, todayISO } from "@/lib/format";
-import { hasPermission, ROLE_LABELS } from "@/lib/rbac";
+import { ROLE_LABELS } from "@/lib/rbac";
 import type { ShareAllocation } from "@/lib/types";
 
 const BAR_COLORS = [
@@ -29,8 +29,8 @@ const ROLE_LABELS_SHARE: Record<ShareAllocation["holderRole"], string> = {
 
 function SharesContent() {
   const { user } = useAuth();
-  const { shares, users, upsertShare, deleteShare, logActivity } = useData();
-  const canManage = hasPermission(user?.role, "manage_shares");
+  const { shares, users, upsertShare, deleteShare, logActivity, can } = useData();
+  const canManage = can("manage_shares");
 
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<ShareAllocation | null>(null);

@@ -5,17 +5,14 @@ import { Download, Landmark, Plus, Trash2, Wallet } from "lucide-react";
 import { PortalShell } from "@/components/PortalShell";
 import { Modal } from "@/components/Modal";
 import { StatusBadge } from "@/components/StatusBadge";
-import { useAuth } from "@/context/AuthContext";
 import { useData } from "@/context/DataContext";
 import { computeCompanyFinance } from "@/lib/finance";
 import { downloadCSV, formatDate, formatLKR, todayISO } from "@/lib/format";
-import { hasPermission } from "@/lib/rbac";
 import type { InvestmentType, PaymentMethod } from "@/lib/types";
 
 function InvestmentsContent() {
-  const { user } = useAuth();
-  const { investments, invoices, expenses, users, addInvestment, deleteInvestment, logActivity } = useData();
-  const canEdit = hasPermission(user?.role, "manage_investments");
+  const { investments, invoices, expenses, users, addInvestment, deleteInvestment, logActivity, can } = useData();
+  const canEdit = can("manage_investments");
 
   const finance = computeCompanyFinance(investments, invoices, expenses);
 

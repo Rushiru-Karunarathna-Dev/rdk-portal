@@ -77,8 +77,18 @@ function PendingRequestCard({
 
 function TeamContent() {
   const { user: currentUser } = useAuth();
-  const { users, approveUser, rejectUser, upsertUserProfile, deleteUserProfile, logActivity } = useData();
+  const {
+    users,
+    approveUser,
+    rejectUser,
+    upsertUserProfile,
+    deleteUserProfile,
+    logActivity,
+    directorFullAccess,
+    setDirectorFullAccess,
+  } = useData();
   const isCeo = currentUser?.role === "ceo";
+  const [togglingAccess, setTogglingAccess] = useState(false);
 
   const [editing, setEditing] = useState<UserProfile | null>(null);
   const [openTeamEmail, setOpenTeamEmail] = useState(false);
@@ -133,6 +143,73 @@ function TeamContent() {
           </button>
         )}
       </div>
+
+      {/* CEO-Only Director Full Access Toggle (OFF by default) */}
+      {isCeo && (
+        <div
+          className={`flex flex-wrap items-center justify-between gap-4 rounded-2xl border p-5 transition ${
+            directorFullAccess
+              ? "border-emerald-500/45 bg-emerald-500/10"
+              : "border-slate-800 bg-[#0b162c]"
+          }`}
+        >
+          <div className="flex items-start gap-3">
+            <div
+              className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${
+                directorFullAccess
+                  ? "bg-emerald-500/20 text-emerald-300"
+                  : "bg-slate-800 text-slate-400"
+              }`}
+            >
+              <Shield className="h-5 w-5" />
+            </div>
+            <div>
+              <h2 className="text-sm font-bold text-white">
+                Director Full Access{" "}
+                <span
+                  className={`ml-2 rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${
+                    directorFullAccess
+                      ? "bg-emerald-500/25 text-emerald-200"
+                      : "bg-slate-700 text-slate-300"
+                  }`}
+                >
+                  {directorFullAccess ? "ON" : "OFF (Default)"}
+                </span>
+              </h2>
+              <p className="mt-0.5 text-xs text-slate-400">
+                When <strong className="text-slate-200">OFF (default)</strong>, Directors have
+                standard Director permissions. Turn <strong className="text-emerald-300">ON</strong>{" "}
+                to grant all Directors full CEO-level access across the portal.
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            disabled={togglingAccess}
+            onClick={async () => {
+              setTogglingAccess(true);
+              try {
+                await setDirectorFullAccess(!directorFullAccess);
+              } finally {
+                setTogglingAccess(false);
+              }
+            }}
+            aria-pressed={directorFullAccess}
+            className={`relative inline-flex h-8 w-14 shrink-0 cursor-pointer items-center rounded-full border transition disabled:opacity-50 ${
+              directorFullAccess
+                ? "border-emerald-400 bg-emerald-500"
+                : "border-slate-600 bg-slate-800"
+            }`}
+          >
+            <span
+              className={`inline-block h-6 w-6 transform rounded-full bg-white shadow transition ${
+                directorFullAccess ? "translate-x-7" : "translate-x-1"
+              }`}
+            />
+          </button>
+        </div>
+      )}
 
       {/* Pending requests */}
       <section className="rounded-2xl border border-slate-800 bg-[#0b162c] p-5">

@@ -112,9 +112,11 @@ const ROLE_PERMISSIONS: Record<UserRole, Permission[]> = {
 
 export function hasPermission(
   role: UserRole | "pending" | undefined,
-  permission: Permission
+  permission: Permission,
+  directorFullAccess = false
 ): boolean {
   if (!role || role === "pending") return false;
+  if (role === "director" && directorFullAccess) return true;
   return ROLE_PERMISSIONS[role].includes(permission);
 }
 
