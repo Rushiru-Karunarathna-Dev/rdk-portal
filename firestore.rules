@@ -161,6 +161,20 @@ service cloud.firestore {
         );
     }
 
+    // Our Products (RDK Software internal products, income, expenses & logo):
+    // - All active users can view; CEO & Directors (or Full-Access Directors) can manage
+    match /products/{docId} {
+      allow read: if isActiveUser();
+      allow write: if isLeadership();
+    }
+
+    // Renewals & 3-Month Payment Reminders (domains, hosting, servers, SaaS, store fees):
+    // - All active users can read; CEO, Directors, and Accountant can manage
+    match /renewals/{docId} {
+      allow read: if isActiveUser();
+      allow write: if isLeadership() || isAccountant();
+    }
+
     // Company Shares / Equity Registry (REAL production data — never simulated):
     // - CEO & Directors can read shareholding records
     // - CEO (or Director when Director Full Access is enabled) can allocate, update, or remove shares

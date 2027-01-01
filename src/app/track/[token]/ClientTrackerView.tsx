@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { doc, onSnapshot } from "firebase/firestore";
 import { db, isFirebaseConfigured } from "@/lib/firebase";
+import { LoadingScreen } from "@/components/LoadingScreen";
 import { formatDate, formatDateTime } from "@/lib/format";
 import { COMPANY_INFO } from "@/lib/rbac";
 import {
@@ -204,12 +205,10 @@ export function ClientTrackerView() {
 
   if (status === "loading") {
     return (
-      <div className={`flex min-h-screen items-center justify-center ${pageCls}`} style={ambientStyle}>
-        <div className="flex flex-col items-center gap-3">
-          <div className="h-8 w-8 animate-spin rounded-full border-2 border-sky-400/30 border-t-sky-400" />
-          <p className={`text-sm ${bodyCls}`}>Loading live project status…</p>
-        </div>
-      </div>
+      <LoadingScreen
+        message="Loading live project status…"
+        theme={isDark ? "dark" : "light"}
+      />
     );
   }
 

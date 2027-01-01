@@ -23,6 +23,7 @@ import {
 } from "lucide-react";
 import { PortalShell } from "@/components/PortalShell";
 import { Modal } from "@/components/Modal";
+import { LoadingScreen } from "@/components/LoadingScreen";
 import { StatusBadge } from "@/components/StatusBadge";
 import { useAuth } from "@/context/AuthContext";
 import { useData } from "@/context/DataContext";
@@ -172,11 +173,7 @@ function ProjectWorkspaceInner() {
   const [draftPercents, setDraftPercents] = useState<Partial<Record<TrackableStage, number>>>({});
 
   if (loadingData && !project) {
-    return (
-      <div className="flex items-center justify-center py-24 text-sm text-slate-400">
-        Loading project workspace…
-      </div>
-    );
+    return <LoadingScreen fullScreen={false} message="Loading project workspace…" />;
   }
 
   if (!project) {
@@ -2223,13 +2220,7 @@ function ProjectWorkspaceInner() {
 
 export default function ProjectWorkspacePage() {
   return (
-    <Suspense
-      fallback={
-        <div className="flex min-h-screen items-center justify-center bg-[#060d1a] text-sm text-slate-400">
-          Loading project…
-        </div>
-      }
-    >
+    <Suspense fallback={<LoadingScreen message="Loading project…" />}>
       <PortalShell requiredPermission="view_projects">
         <ProjectWorkspaceInner />
       </PortalShell>

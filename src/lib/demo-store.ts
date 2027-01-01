@@ -2,11 +2,13 @@ import { COMPANY_INFO } from "./rbac";
 import type {
   AuditLog,
   Client,
+  CompanyProduct,
   Expense,
   Inquiry,
   Investment,
   Invoice,
   Project,
+  RenewalItem,
   SharedDocument,
   UserProfile,
 } from "./types";
@@ -22,6 +24,8 @@ export interface PortalData {
   expenses: Expense[];
   investments: Investment[];
   documents: SharedDocument[];
+  products: CompanyProduct[];
+  renewals: RenewalItem[];
   auditLogs: AuditLog[];
 }
 
@@ -46,6 +50,8 @@ export function createInitialDemoData(): PortalData {
     expenses: [],
     investments: [],
     documents: [],
+    products: [],
+    renewals: [],
     auditLogs: [],
   };
 }

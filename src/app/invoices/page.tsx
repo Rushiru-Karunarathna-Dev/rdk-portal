@@ -22,6 +22,7 @@ import {
 } from "lucide-react";
 import { PortalShell } from "@/components/PortalShell";
 import { Modal } from "@/components/Modal";
+import { LoadingScreen } from "@/components/LoadingScreen";
 import { StatusBadge } from "@/components/StatusBadge";
 import { useAuth } from "@/context/AuthContext";
 import { useData } from "@/context/DataContext";
@@ -2271,11 +2272,7 @@ function InvoicesContent() {
 export default function InvoicesPage() {
   return (
     <PortalShell requiredPermission="view_invoices">
-      <Suspense
-        fallback={
-          <div className="py-12 text-center text-sm text-slate-400">Loading invoices…</div>
-        }
-      >
+      <Suspense fallback={<LoadingScreen fullScreen={false} message="Loading invoices…" />}>
         <InvoicesContent />
       </Suspense>
     </PortalShell>

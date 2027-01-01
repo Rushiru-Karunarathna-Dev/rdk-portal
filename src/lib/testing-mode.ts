@@ -31,6 +31,8 @@ export function createEmptyTestingData(users: PortalData["users"]): PortalData {
     expenses: [],
     investments: [],
     documents: [],
+    products: [],
+    renewals: [],
     auditLogs: [],
   };
 }

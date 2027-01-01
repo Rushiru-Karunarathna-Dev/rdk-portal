@@ -311,6 +311,62 @@ export interface ShareAllocation {
   createdAt: string;
 }
 
+export interface ProductEntry {
+  id: string;
+  amount: number;
+  note?: string;
+  date: string; // YYYY-MM-DD
+  createdAt: string;
+}
+
+export type ProductStatus = "building" | "live" | "paused";
+
+export interface CompanyProduct {
+  id: string;
+  name: string;
+  tagline?: string;
+  /** Resized PNG/WebP data URL stored cleanly without requiring a separate Storage bucket */
+  logoDataUrl?: string;
+  status: ProductStatus;
+  websiteUrl?: string;
+  revenueEntries: ProductEntry[];
+  expenseEntries: ProductEntry[];
+  createdAt: string;
+  createdBy: string;
+}
+
+export type RenewalCategory =
+  | "domain"
+  | "hosting"
+  | "software"
+  | "api"
+  | "store"
+  | "other";
+
+export type RenewalBillingCycle = "yearly" | "quarterly" | "monthly" | "one_time";
+
+export interface RenewalItem {
+  id: string;
+  title: string;
+  category: RenewalCategory;
+  vendor?: string;
+  amount: number;
+  billingCycle: RenewalBillingCycle;
+  /** YYYY-MM-DD */
+  nextDueDate: string;
+  /** Days before due date to start alerting (default: 90 = 3 months) */
+  reminderDays: number;
+  productId?: string;
+  productName?: string;
+  notes?: string;
+  /** Set true only when a one_time renewal is marked paid/done */
+  completed?: boolean;
+  lastRenewedAt?: string;
+  lastRenewedBy?: string;
+  createdAt: string;
+  createdBy: string;
+}
+
 export interface AuditLog {
   id: string;
   action: string;
@@ -322,6 +378,8 @@ export interface AuditLog {
     | "expense"
     | "investment"
     | "document"
+    | "product"
+    | "renewal"
     | "user"
     | "auth"
     | "settings"

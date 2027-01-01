@@ -4,6 +4,7 @@ import React, { useState } from "react";
 import Link from "next/link";
 import {
   ArrowRight,
+  BellRing,
   CalendarClock,
   CheckCircle2,
   Clock,
@@ -20,12 +21,27 @@ import { useAuth } from "@/context/AuthContext";
 import { useData } from "@/context/DataContext";
 import { computeCompanyFinance } from "@/lib/finance";
 import { formatDate, formatDateTime, formatLKR } from "@/lib/format";
+import {
+  formatRenewalCountdown,
+  getRenewalUrgency,
+  isRenewalAlertActive,
+  sortRenewalsByUrgency,
+} from "@/lib/renewals";
 import { canReviewExpense, COMPANY_INFO, hasPermission, ROLE_LABELS } from "@/lib/rbac";
 
 function DashboardContent() {
   const { user } = useAuth();
-  const { inquiries, projects, invoices, expenses, investments, users, auditLogs, reviewExpense } =
-    useData();
+  const {
+    inquiries,
+    projects,
+    invoices,
+    expenses,
+    investments,
+    renewals = [],
+    users,
+    auditLogs,
+    reviewExpense,
+  } = useData();
   const [daysToLaunch] = useState(() => {
     const launchMs = new Date(`${COMPANY_INFO.launchDate}T00:00:00`).getTime();
     return Math.ceil((launchMs - Date.now()) / (1000 * 60 * 60 * 24));
@@ -47,6 +63,10 @@ function DashboardContent() {
   const isLeadership = hasPermission(user.role, "manage_inquiries");
   const isCEO = user.role === "ceo";
   const pendingAccessCount = users.filter((u) => u.status === "pending").length;
+  const upcomingRenewals = sortRenewalsByUrgency(renewals.filter(isRenewalAlertActive));
+  const overdueRenewalCount = upcomingRenewals.filter(
+    (r) => getRenewalUrgency(r).status === "overdue"
+  ).length;
 
   return (
     <div className="space-y-6">
@@ -89,6 +109,66 @@ function DashboardContent() {
             className="inline-flex items-center gap-1 rounded-xl bg-amber-400 px-3.5 py-1.5 text-xs font-semibold text-slate-950 hover:bg-amber-300"
           >
             Review in Team <ArrowRight className="h-3.5 w-3.5" />
+          </Link>
+        </div>
+      )}
+
+      {/* 3-Month Renewal Reminder Banner */}
+      {upcomingRenewals.length > 0 && (
+        <div
+          className={`flex flex-wrap items-center justify-between gap-4 rounded-2xl border px-5 py-4 text-sm ${
+            overdueRenewalCount > 0
+              ? "border-rose-500/40 bg-rose-500/10 text-rose-100"
+              : "border-amber-500/40 bg-amber-500/10 text-amber-100"
+          }`}
+        >
+          <div className="min-w-0 flex-1 space-y-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <BellRing
+                className={`h-5 w-5 shrink-0 ${
+                  overdueRenewalCount > 0 ? "text-rose-400" : "text-amber-400"
+                }`}
+              />
+              <span className="font-semibold">
+                {overdueRenewalCount > 0
+                  ? `${overdueRenewalCount} overdue & ${upcomingRenewals.length - overdueRenewalCount} upcoming renewal${upcomingRenewals.length - overdueRenewalCount === 1 ? "" : "s"}`
+                  : `${upcomingRenewals.length} renewal${upcomingRenewals.length === 1 ? "" : "s"} due within 3 months`}
+              </span>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {upcomingRenewals.slice(0, 3).map((r) => {
+                const { status, daysLeft } = getRenewalUrgency(r);
+                return (
+                  <span
+                    key={r.id}
+                    className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium ${
+                      status === "overdue"
+                        ? "border-rose-400/40 bg-rose-950/50 text-rose-200"
+                        : "border-amber-400/40 bg-amber-950/40 text-amber-200"
+                    }`}
+                  >
+                    <strong>{r.title}</strong>
+                    <span className="opacity-80">· {formatRenewalCountdown(daysLeft)}</span>
+                    <span className="tabular-nums opacity-80">· {formatLKR(r.amount)}</span>
+                  </span>
+                );
+              })}
+              {upcomingRenewals.length > 3 && (
+                <span className="self-center text-xs opacity-80">
+                  +{upcomingRenewals.length - 3} more
+                </span>
+              )}
+            </div>
+          </div>
+          <Link
+            href="/renewals"
+            className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold transition ${
+              overdueRenewalCount > 0
+                ? "bg-rose-400 text-slate-950 hover:bg-rose-300"
+                : "bg-amber-400 text-slate-950 hover:bg-amber-300"
+            }`}
+          >
+            View Renewals <ArrowRight className="h-3.5 w-3.5" />
           </Link>
         </div>
       )}

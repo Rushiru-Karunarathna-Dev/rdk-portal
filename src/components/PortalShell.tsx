@@ -6,6 +6,7 @@ import Image from "next/image";
 import { usePathname, useRouter } from "next/navigation";
 import {
   BarChart3,
+  BellRing,
   Building2,
   CalendarClock,
   ChevronUp,
@@ -33,10 +34,12 @@ import {
   X,
 } from "lucide-react";
 import { Modal } from "@/components/Modal";
+import { LoadingScreen } from "@/components/LoadingScreen";
 import { doc, getDoc } from "firebase/firestore";
 import { useAuth } from "@/context/AuthContext";
 import { useData } from "@/context/DataContext";
 import { db } from "@/lib/firebase";
+import { getRenewalUrgency, isRenewalAlertActive } from "@/lib/renewals";
 import {
   COMPANY_INFO,
   ROLE_BADGE_STYLES,
@@ -59,6 +62,7 @@ const NAV_ITEMS: NavItem[] = [
   { href: "/invoices", label: "Invoices & Payments", icon: FileText, permission: "view_invoices" },
   { href: "/plans", label: "One Plan", icon: CalendarClock, permission: "view_invoices" },
   { href: "/products", label: "Our Products", icon: Package, permission: "view_dashboard" },
+  { href: "/renewals", label: "Renewals", icon: BellRing, permission: "view_dashboard" },
   { href: "/expenses", label: "Expenses", icon: Receipt, permission: "view_expenses" },
   { href: "/investments", label: "Investments", icon: Landmark, permission: "view_investments" },
   { href: "/shares", label: "Company Shares", icon: PieChart, permission: "view_shares" },
@@ -87,6 +91,7 @@ export function PortalShell({
   } = useAuth();
   const {
     users,
+    renewals = [],
     resetDemo,
     logActivity,
     testingMode,
@@ -142,18 +147,14 @@ export function PortalShell({
   }, [loading, router, user]);
 
   if (loading || !user) {
-    return (
-      <div className="flex min-h-screen items-center justify-center bg-[#060d1a]">
-        <div className="flex flex-col items-center gap-3">
-          <div className="h-9 w-9 animate-spin rounded-full border-2 border-cyan-500/30 border-t-cyan-400" />
-          <p className="text-sm text-slate-400">Loading {COMPANY_INFO.brandName} portal…</p>
-        </div>
-      </div>
-    );
+    return <LoadingScreen message={`Loading ${COMPANY_INFO.brandName} portal…`} />;
   }
 
   const allowedNav = NAV_ITEMS.filter((item) => can(item.permission));
   const pendingAccessCount = users.filter((u) => u.status === "pending").length;
+  const activeRenewals = renewals.filter(isRenewalAlertActive);
+  const renewalAlertCount = activeRenewals.length;
+  const hasOverdueRenewal = activeRenewals.some((r) => getRenewalUrgency(r).status === "overdue");
   const approvedUsers = users.filter((u) => u.status === "approved" && u.active);
   const unauthorized =
     requiredPermission && !can(requiredPermission);
@@ -204,14 +205,20 @@ export function PortalShell({
             >
               <Icon className={`h-4 w-4 ${active ? "text-cyan-400" : "text-slate-400"}`} />
               <span className="flex-1">{item.label}</span>
-              {item.href === "/products" && (
-                <span className="rounded-full border border-amber-500/35 bg-amber-500/15 px-1.5 py-0.5 text-[9px] font-bold uppercase text-amber-300">
-                  Soon
-                </span>
-              )}
               {item.href === "/team" && pendingAccessCount > 0 && (
                 <span className="rounded-full bg-amber-500 px-2 py-0.5 text-[10px] font-bold text-slate-950">
                   {pendingAccessCount}
+                </span>
+              )}
+              {item.href === "/renewals" && renewalAlertCount > 0 && (
+                <span
+                  className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                    hasOverdueRenewal
+                      ? "bg-rose-500 text-white"
+                      : "bg-amber-500 text-slate-950"
+                  }`}
+                >
+                  {renewalAlertCount}
                 </span>
               )}
             </Link>

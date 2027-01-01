@@ -41,17 +41,24 @@ import {
   saveTestingData,
   setTestingCookie,
 } from "@/lib/testing-mode";
+import {
+  advanceRenewalDate,
+  DEFAULT_REMINDER_DAYS,
+} from "@/lib/renewals";
 import type {
   AppUpdateRelease,
   AuditLog,
   Client,
+  CompanyProduct,
   Expense,
   Inquiry,
   Investment,
   Invoice,
   Milestone,
+  ProductEntry,
   Project,
   ProjectDailyUpdate,
+  RenewalItem,
   ShareAllocation,
   SharedDocument,
   StageProgressMap,
@@ -70,6 +77,8 @@ const EMPTY_DATA: PortalData = {
   expenses: [],
   investments: [],
   documents: [],
+  products: [],
+  renewals: [],
   auditLogs: [],
 };
 
@@ -181,6 +190,37 @@ interface DataContextValue extends PortalData {
     input: Omit<SharedDocument, "id" | "addedByUid" | "addedByName" | "addedByRole" | "createdAt">
   ) => Promise<void>;
   deleteDocument: (id: string) => Promise<void>;
+  // Our Products (income, expenses, profit/loss & logo)
+  addCompanyProduct: (
+    input: Pick<CompanyProduct, "name" | "tagline" | "logoDataUrl" | "status" | "websiteUrl">
+  ) => Promise<void>;
+  updateCompanyProduct: (
+    id: string,
+    patch: Partial<Pick<CompanyProduct, "name" | "tagline" | "logoDataUrl" | "status" | "websiteUrl">>
+  ) => Promise<void>;
+  deleteCompanyProduct: (id: string) => Promise<void>;
+  addProductEntry: (
+    productId: string,
+    kind: "revenue" | "expense",
+    entry: Omit<ProductEntry, "id" | "createdAt">
+  ) => Promise<void>;
+  deleteProductEntry: (
+    productId: string,
+    kind: "revenue" | "expense",
+    entryId: string
+  ) => Promise<void>;
+  // Renewals & 3-Month Reminders
+  addRenewal: (
+    input: Omit<RenewalItem, "id" | "createdAt" | "createdBy" | "lastRenewedAt" | "lastRenewedBy" | "completed">
+  ) => Promise<void>;
+  updateRenewal: (
+    id: string,
+    patch: Partial<
+      Omit<RenewalItem, "id" | "createdAt" | "createdBy">
+    >
+  ) => Promise<void>;
+  markRenewalPaid: (id: string) => Promise<void>;
+  deleteRenewal: (id: string) => Promise<void>;
   // Team (CEO only)
   upsertUserProfile: (profile: UserProfile) => Promise<void>;
   approveUser: (profile: UserProfile, role: UserRole, title?: string) => Promise<void>;
@@ -461,6 +501,8 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
     subscribeCol("expenses");
     subscribeCol("investments");
     subscribeCol("documents");
+    subscribeCol("products");
+    subscribeCol("renewals");
 
     if (hasPermission(user.role, "manage_inquiries", directorFullAccess)) {
       subscribeCol("inquiries");
@@ -1306,6 +1348,243 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
     );
   };
 
+  // Our Products
+  const addCompanyProduct: DataContextValue["addCompanyProduct"] = async (input) => {
+    if (!user) return;
+    const payload = Object.fromEntries(
+      Object.entries({
+        name: input.name.trim(),
+        tagline: input.tagline?.trim() || undefined,
+        logoDataUrl: input.logoDataUrl || undefined,
+        status: input.status,
+        websiteUrl: input.websiteUrl?.trim() || undefined,
+        revenueEntries: [] as ProductEntry[],
+        expenseEntries: [] as ProductEntry[],
+        createdAt: new Date().toISOString(),
+        createdBy: user.name,
+      }).filter(([, v]) => v !== undefined)
+    ) as Omit<CompanyProduct, "id">;
+    let id = generateId("prd");
+    if (useSandbox || !db) {
+      mutateDemo((prev) => ({
+        ...prev,
+        products: [{ id, ...payload }, ...(prev.products ?? [])],
+      }));
+    } else {
+      const refDoc = await addDoc(collection(db, "products"), payload);
+      id = refDoc.id;
+    }
+    await writeAudit("PRODUCT_ADDED", "product", id, `Added product "${input.name.trim()}"`);
+  };
+
+  const updateCompanyProduct: DataContextValue["updateCompanyProduct"] = async (id, patch) => {
+    const existing = (data.products ?? []).find((p) => p.id === id);
+    const cleanPatch = Object.fromEntries(
+      Object.entries(patch).filter(([, v]) => v !== undefined)
+    ) as Partial<CompanyProduct>;
+    if (useSandbox || !db) {
+      mutateDemo((prev) => ({
+        ...prev,
+        products: (prev.products ?? []).map((p) => (p.id === id ? { ...p, ...cleanPatch } : p)),
+      }));
+    } else {
+      await updateDoc(doc(db, "products", id), cleanPatch);
+    }
+    await writeAudit(
+      "PRODUCT_UPDATED",
+      "product",
+      id,
+      `Updated product "${existing?.name ?? id}"`
+    );
+  };
+
+  const deleteCompanyProduct = async (id: string) => {
+    const existing = (data.products ?? []).find((p) => p.id === id);
+    if (useSandbox || !db) {
+      mutateDemo((prev) => ({
+        ...prev,
+        products: (prev.products ?? []).filter((p) => p.id !== id),
+      }));
+    } else {
+      await deleteDoc(doc(db, "products", id));
+    }
+    await writeAudit(
+      "PRODUCT_DELETED",
+      "product",
+      id,
+      `Deleted product "${existing?.name ?? id}"`
+    );
+  };
+
+  const addProductEntry: DataContextValue["addProductEntry"] = async (productId, kind, entry) => {
+    const product = (data.products ?? []).find((p) => p.id === productId);
+    if (!product) return;
+    const item: ProductEntry = {
+      id: generateId(kind === "revenue" ? "rev" : "pexp"),
+      amount: Math.max(0, Number(entry.amount) || 0),
+      ...(entry.note?.trim() ? { note: entry.note.trim() } : {}),
+      date: entry.date,
+      createdAt: new Date().toISOString(),
+    };
+    const field = kind === "revenue" ? "revenueEntries" : "expenseEntries";
+    const nextList = [item, ...(product[field] ?? [])];
+    const updated: CompanyProduct = { ...product, [field]: nextList };
+    if (useSandbox || !db) {
+      mutateDemo((prev) => ({
+        ...prev,
+        products: (prev.products ?? []).map((p) => (p.id === productId ? updated : p)),
+      }));
+    } else {
+      await updateDoc(doc(db, "products", productId), { [field]: nextList });
+    }
+    await writeAudit(
+      kind === "revenue" ? "PRODUCT_INCOME_ADDED" : "PRODUCT_EXPENSE_ADDED",
+      "product",
+      productId,
+      `Added ${kind === "revenue" ? "income" : "expense"} of LKR ${item.amount.toLocaleString()} on "${product.name}"${item.note ? ` (${item.note})` : ""}`
+    );
+  };
+
+  const deleteProductEntry: DataContextValue["deleteProductEntry"] = async (
+    productId,
+    kind,
+    entryId
+  ) => {
+    const product = (data.products ?? []).find((p) => p.id === productId);
+    if (!product) return;
+    const field = kind === "revenue" ? "revenueEntries" : "expenseEntries";
+    const nextList = (product[field] ?? []).filter((e) => e.id !== entryId);
+    const updated: CompanyProduct = { ...product, [field]: nextList };
+    if (useSandbox || !db) {
+      mutateDemo((prev) => ({
+        ...prev,
+        products: (prev.products ?? []).map((p) => (p.id === productId ? updated : p)),
+      }));
+    } else {
+      await updateDoc(doc(db, "products", productId), { [field]: nextList });
+    }
+    await writeAudit(
+      "PRODUCT_ENTRY_DELETED",
+      "product",
+      productId,
+      `Removed ${kind} entry from "${product.name}"`
+    );
+  };
+
+  // Renewals & 3-Month Payment Reminders
+  const addRenewal: DataContextValue["addRenewal"] = async (input) => {
+    if (!user) return;
+    const payload = Object.fromEntries(
+      Object.entries({
+        title: input.title.trim(),
+        category: input.category,
+        vendor: input.vendor?.trim() || undefined,
+        amount: Math.max(0, Number(input.amount) || 0),
+        billingCycle: input.billingCycle,
+        nextDueDate: input.nextDueDate,
+        reminderDays:
+          Number.isFinite(input.reminderDays) && input.reminderDays > 0
+            ? Math.round(input.reminderDays)
+            : DEFAULT_REMINDER_DAYS,
+        productId: input.productId || undefined,
+        productName: input.productName || undefined,
+        notes: input.notes?.trim() || undefined,
+        completed: false,
+        createdAt: new Date().toISOString(),
+        createdBy: user.name,
+      }).filter(([, v]) => v !== undefined)
+    ) as Omit<RenewalItem, "id">;
+
+    let id = generateId("rnw");
+    if (useSandbox || !db) {
+      mutateDemo((prev) => ({
+        ...prev,
+        renewals: [{ id, ...payload }, ...(prev.renewals ?? [])],
+      }));
+    } else {
+      const refDoc = await addDoc(collection(db, "renewals"), payload);
+      id = refDoc.id;
+    }
+    await writeAudit(
+      "RENEWAL_ADDED",
+      "renewal",
+      id,
+      `Added renewal "${payload.title}" (due ${payload.nextDueDate}, alert ${payload.reminderDays}d prior)`
+    );
+  };
+
+  const updateRenewal: DataContextValue["updateRenewal"] = async (id, patch) => {
+    const existing = (data.renewals ?? []).find((r) => r.id === id);
+    const cleanPatch = Object.fromEntries(
+      Object.entries(patch).filter(([, v]) => v !== undefined)
+    ) as Partial<RenewalItem>;
+    if (useSandbox || !db) {
+      mutateDemo((prev) => ({
+        ...prev,
+        renewals: (prev.renewals ?? []).map((r) => (r.id === id ? { ...r, ...cleanPatch } : r)),
+      }));
+    } else {
+      await updateDoc(doc(db, "renewals", id), cleanPatch);
+    }
+    await writeAudit(
+      "RENEWAL_UPDATED",
+      "renewal",
+      id,
+      `Updated renewal "${existing?.title ?? id}"`
+    );
+  };
+
+  const markRenewalPaid = async (id: string) => {
+    if (!user) return;
+    const existing = (data.renewals ?? []).find((r) => r.id === id);
+    if (!existing) return;
+    const now = new Date().toISOString();
+    const isOneTime = existing.billingCycle === "one_time";
+    const nextDueDate = isOneTime
+      ? existing.nextDueDate
+      : advanceRenewalDate(existing.nextDueDate, existing.billingCycle);
+    const patch: Partial<RenewalItem> = {
+      nextDueDate,
+      completed: isOneTime ? true : false,
+      lastRenewedAt: now,
+      lastRenewedBy: user.name,
+    };
+    if (useSandbox || !db) {
+      mutateDemo((prev) => ({
+        ...prev,
+        renewals: (prev.renewals ?? []).map((r) => (r.id === id ? { ...r, ...patch } : r)),
+      }));
+    } else {
+      await updateDoc(doc(db, "renewals", id), patch);
+    }
+    await writeAudit(
+      "RENEWAL_PAID",
+      "renewal",
+      id,
+      isOneTime
+        ? `Marked one-time renewal "${existing.title}" as paid`
+        : `Renewed "${existing.title}" — next due date ${nextDueDate}`
+    );
+  };
+
+  const deleteRenewal = async (id: string) => {
+    const existing = (data.renewals ?? []).find((r) => r.id === id);
+    if (useSandbox || !db) {
+      mutateDemo((prev) => ({
+        ...prev,
+        renewals: (prev.renewals ?? []).filter((r) => r.id !== id),
+      }));
+    } else {
+      await deleteDoc(doc(db, "renewals", id));
+    }
+    await writeAudit(
+      "RENEWAL_DELETED",
+      "renewal",
+      id,
+      `Deleted renewal "${existing?.title ?? id}"`
+    );
+  };
+
   // Shared Docs & Sheets
   const addDocument: DataContextValue["addDocument"] = async (input) => {
     if (!user) return;
@@ -1553,6 +1832,15 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
         deleteInvestment,
         addDocument,
         deleteDocument,
+        addCompanyProduct,
+        updateCompanyProduct,
+        deleteCompanyProduct,
+        addProductEntry,
+        deleteProductEntry,
+        addRenewal,
+        updateRenewal,
+        markRenewalPaid,
+        deleteRenewal,
         upsertUserProfile,
         approveUser,
         rejectUser,
